@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import SectionHeading from "@/components/SectionHeading";
 import { Heart, Smile, Play } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import UnifiedTrackCard, {
@@ -268,9 +269,7 @@ const TrendingSection = ({
     <div className="space-y-8">
       <section className="space-y-3">
         <div>
-          <h3 className="font-display text-lg text-foreground">
-            {days === 7 ? "this week on PLAI" : "this month on PLAI"}
-          </h3>
+          <SectionHeading>{days === 7 ? "this week on PLAI" : "this month on PLAI"}</SectionHeading>
           <p className="text-xs text-muted-foreground">
             the songs people on PLAI are liking, saving and sharing most
           </p>
@@ -321,7 +320,7 @@ const TrendingSection = ({
       <section className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
             <div>
-              <h3 className="font-display text-lg text-foreground">top songs right now</h3>
+              <SectionHeading>top songs right now</SectionHeading>
               <p className="text-xs text-muted-foreground">the Apple Music chart, updated twice a day</p>
             </div>
             {/* country picker: a chip with the phone's own list picker underneath */}

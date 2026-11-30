@@ -13,17 +13,30 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 import { ThemeProvider, useTheme } from "@/contexts/ThemeContext";
 import MiniPlayer from "@/components/MiniPlayer";
 import Landing from "./pages/Landing";
-const Feed = lazy(() => import("./pages/Feed"));
-const Profile = lazy(() => import("./pages/Profile"));
-const SettingsPage = lazy(() => import("./pages/Settings"));
+// The main pages load quietly in the background right after the app starts (see below), so moving
+// between tabs never waits on a download or flashes a spinner.
+const loadFeed = () => import("./pages/Feed");
+const loadProfile = () => import("./pages/Profile");
+const loadSettings = () => import("./pages/Settings");
+const loadNotifications = () => import("./pages/Notifications");
+const loadArtist = () => import("./pages/Artist");
+const Feed = lazy(loadFeed);
+const Profile = lazy(loadProfile);
+const SettingsPage = lazy(loadSettings);
 const Demo = lazy(() => import("./pages/Demo"));
 const Admin = lazy(() => import("./pages/Admin"));
 const TidalCallback = lazy(() => import("./pages/TidalCallback"));
 const YouTubeCallback = lazy(() => import("./pages/YouTubeCallback"));
 const GoogleCallback = lazy(() => import("./pages/GoogleCallback"));
 const NotFound = lazy(() => import("./pages/NotFound"));
-const Notifications = lazy(() => import("./pages/Notifications"));
-const Artist = lazy(() => import("./pages/Artist"));
+const Notifications = lazy(loadNotifications);
+const Artist = lazy(loadArtist);
+
+if (typeof window !== "undefined") {
+  const warm = () => [loadFeed, loadProfile, loadSettings, loadNotifications, loadArtist].forEach((load) => load().catch(() => {}));
+  const idle = (window as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback;
+  window.addEventListener("load", () => (idle ? idle(warm) : setTimeout(warm, 1200)), { once: true });
+}
 const Radar = lazy(() => import("./pages/Radar"));
 const RadarArtist = lazy(() => import("./pages/RadarArtist"));
 const RadarNew = lazy(() => import("./pages/RadarNew"));

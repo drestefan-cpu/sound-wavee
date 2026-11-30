@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import SectionHeading from "@/components/SectionHeading";
 import { Search } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PUBLIC_PROFILE_COLUMNS } from "@/lib/profileColumns";
@@ -104,7 +105,7 @@ const PeopleSection = ({ userId }: { userId: string }) => {
 
       {!isSearch && (
         <div className="mb-3">
-          <h3 className="font-display text-lg text-foreground">people you might like</h3>
+          <SectionHeading>people you might like</SectionHeading>
           <p className="text-xs text-muted-foreground">based on the songs and artists you both love, and friends in common</p>
         </div>
       )}

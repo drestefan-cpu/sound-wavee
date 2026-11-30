@@ -7,6 +7,8 @@ import { useEffect, useState, type ReactNode } from "react";
  */
 
 const RETRY_DELAYS = [600, 2000, 5000];
+// artwork already shown once this session appears instantly (no fade) when it comes back
+const shown = new Set<string>();
 
 interface Props {
   src?: string | null;
@@ -20,13 +22,13 @@ interface Props {
 const Artwork = ({ src, className = "h-full w-full object-cover", fallback, eager = false }: Props) => {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() => !!src && shown.has(src));
 
   // New image → start over
   useEffect(() => {
     setAttempt(0);
     setFailed(false);
-    setLoaded(false);
+    setLoaded(!!src && shown.has(src));
   }, [src]);
 
   // Coming back online / back to the app → give a failed image another go
@@ -54,8 +56,13 @@ const Artwork = ({ src, className = "h-full w-full object-cover", fallback, eage
       alt=""
       loading={eager ? "eager" : "lazy"}
       decoding="async"
-      className={`${className} transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
-      onLoad={() => setLoaded(true)}
+      // rounded-[inherit]: the image keeps the box's rounded corners itself. (Safari stops clipping
+      // to the box's corners while an image fades in, so artwork used to show square, then round.)
+      className={`${className} rounded-[inherit] ${loaded ? "opacity-100" : "opacity-0 transition-opacity duration-200"}`}
+      onLoad={() => {
+        shown.add(src);
+        setLoaded(true);
+      }}
       onError={() => {
         if (attempt < RETRY_DELAYS.length) {
           const next = attempt + 1;

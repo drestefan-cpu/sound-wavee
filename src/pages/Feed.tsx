@@ -1,4 +1,5 @@
 import PushPrompt from "@/components/PushPrompt";
+import SectionHeading from "@/components/SectionHeading";
 import WeeklyRecapCard from "@/components/WeeklyRecapCard";
 import FriendsPicks from "@/components/FriendsPicks";
 import { applyPendingInvite } from "@/lib/invite";
@@ -1146,7 +1147,7 @@ const Feed = () => {
                     {popularReleases.length > 0 && (
                       <section className="space-y-3">
                         <div>
-                          <h3 className="font-display text-lg text-foreground">popular with your friends</h3>
+                          <SectionHeading>popular with your friends</SectionHeading>
                           <p className="text-xs text-muted-foreground">new songs the people you follow are loving</p>
                         </div>
                         <div className="space-y-2">{popularReleases.map((track) => renderReleaseTrack(track, true))}</div>
@@ -1154,7 +1155,7 @@ const Feed = () => {
                     )}
                     <section className="space-y-3">
                       <div>
-                        <h3 className="font-display text-lg text-foreground">new from artists you follow</h3>
+                        <SectionHeading>new from artists you follow</SectionHeading>
                         <p className="text-xs text-muted-foreground">albums, EPs and singles from the last 60 days</p>
                       </div>
                       <div className="space-y-2">
@@ -1177,7 +1178,7 @@ const Feed = () => {
             ) : (
               <div className="space-y-4">
                 <div>
-                  <h3 className="font-display text-lg text-foreground">journal</h3>
+                  <SectionHeading>journal</SectionHeading>
                   <p className="text-xs text-muted-foreground">picks, playlists and stories from PLAI</p>
                 </div>
                 {journalLoading ? (

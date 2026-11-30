@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { supabase } from "@/integrations/supabase/client";
 import type { LucideIcon } from "lucide-react";
 import { X } from "lucide-react";
 
 /**
- * First-visit tip card: a few short steps explaining what's on a page. Shown once per tip id
- * (remembered on this device); Settings → "show tips again" brings them back.
+ * First-visit tip card: a few short steps explaining what's on a page.
+ * Gone for good once you close it, or after it has shown on 3 visits. Remembered on this device
+ * and on your account (so the home-screen app and Safari agree). Settings → "show tips again"
+ * brings them back.
  */
 
 export interface TipStep {
@@ -14,6 +17,8 @@ export interface TipStep {
 }
 
 const KEY = "plai-tips-seen";
+const VIEWS_KEY = "plai-tip-views";
+const MAX_VIEWS = 3;
 
 const readSeen = (): string[] => {
   try {
@@ -23,23 +28,64 @@ const readSeen = (): string[] => {
   }
 };
 
-export const markTipSeen = (id: string) => {
+const saveSeen = (ids: string[]) => {
   try {
-    const seen = new Set(readSeen());
-    seen.add(id);
-    localStorage.setItem(KEY, JSON.stringify([...seen]));
+    localStorage.setItem(KEY, JSON.stringify([...new Set([...readSeen(), ...ids])]));
   } catch {}
+};
+
+export const markTipSeen = (id: string) => {
+  saveSeen([id]);
+  (supabase as any).rpc("mark_tips_seen", { p_ids: [id] }).then(() => {}, () => {});
 };
 
 export const resetTips = () => {
   try {
     localStorage.removeItem(KEY);
+    localStorage.removeItem(VIEWS_KEY);
+  } catch {}
+  (supabase as any).rpc("reset_tips").then(() => {}, () => {});
+};
+
+// the account's list, fetched once per visit and merged into this device's
+let accountSeen: Promise<string[]> | null = null;
+const loadAccountSeen = () =>
+  (accountSeen ||= (supabase as any).rpc("my_tips_seen").then(
+    ({ data }: { data: string[] | null }) => {
+      if (data?.length) saveSeen(data);
+      return data || [];
+    },
+    () => [],
+  ));
+
+/** One more showing of this tip; after MAX_VIEWS it counts as seen */
+const countView = (id: string) => {
+  try {
+    const views = JSON.parse(localStorage.getItem(VIEWS_KEY) || "{}");
+    views[id] = (views[id] || 0) + 1;
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(views));
+    if (views[id] >= MAX_VIEWS) markTipSeen(id);
   } catch {}
 };
 
 const PageTip = ({ id, steps, className = "" }: { id: string; steps: TipStep[]; className?: string }) => {
   const [open, setOpen] = useState(() => !readSeen().includes(id));
   const [i, setI] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    loadAccountSeen().then((seen) => {
+      if (cancelled) return;
+      if (seen.includes(id)) setOpen(false);
+      else countView(id);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
   if (!open || steps.length === 0) return null;
 
   const step = steps[i];

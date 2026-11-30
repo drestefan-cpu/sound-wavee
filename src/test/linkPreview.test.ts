@@ -38,6 +38,7 @@ describe("link previews", () => {
     const { body } = await run("/api/preview?join=dre.stefan");
     expect(body).toContain("@dre.stefan invited you to PLAI");
     expect(body).toContain("/join/dre.stefan");
+    expect(body).toContain('content="https://plai.delaneyprojects.xyz/plai-icon.png"');
   });
 
   it("escapes song titles so they can't break the page", async () => {

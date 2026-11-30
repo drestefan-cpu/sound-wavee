@@ -104,7 +104,7 @@ export default async function handler(req, res) {
         description: name
           ? `see what ${name} is listening to, and your taste match`
           : "i love your taste",
-        image: person?.avatar_url || DEFAULT_IMAGE,
+        image: DEFAULT_IMAGE, // PLAI's icon (not the inviter's photo)
         pageUrl: `${APP_URL}/join/${username || ""}`,
         redirectUrl: `${APP_URL}/join/${username || ""}`,
         type: "website",
