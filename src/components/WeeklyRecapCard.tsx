@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import { makeRecapImage } from "@/lib/recapImage";
+import ImageViewer from "@/components/ImageViewer";
 
 /**
  * "your week on PLAI": the Friday recap.
@@ -64,8 +65,12 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
   const { user } = useAuth();
   const navigate = useNavigate();
   const { panelRef, handlers, sheetStyle, backdropStyle, close } = useSheetDrag(onClose);
-  const [sharing, setSharing] = useState(false);
+  const [picture, setPicture] = useState<{ blob: Blob; url: string; username: string } | null>(null);
+  const [pictureFailed, setPictureFailed] = useState(false);
+  const [zoom, setZoom] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [extras, setExtras] = useState<{ top_genre?: string; new_artists?: number }>({});
+  const [artistPhoto, setArtistPhoto] = useState<string | null>(null);
   const d = recap.data;
   const stats = recapStats(d);
 
@@ -74,51 +79,73 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
     setTimeout(() => navigate(path), 230);
   };
 
-  const share = async () => {
+  // Gather the extras (genre, new artists, artist photo, your pick) and build the share picture
+  useEffect(() => {
     if (!user) return;
-    setSharing(true);
-    try {
-      const { data: me } = await supabase
-        .from("profiles")
-        .select("username, avatar_url, pick_track_id, pick_set_at")
-        .eq("id", user.id)
-        .maybeSingle();
-      const m = me as unknown as { username: string; avatar_url: string | null; pick_track_id: string | null; pick_set_at: string | null } | null;
-      let pick: { title: string; artist: string; artUrl: string | null } | null = null;
-      if (m?.pick_track_id && m.pick_set_at && Date.now() - new Date(m.pick_set_at).getTime() < 7 * 86400_000) {
-        const { data: t } = await supabase.from("tracks").select("title, artist, album_art_url").eq("id", m.pick_track_id).maybeSingle();
-        if (t) pick = { title: t.title, artist: t.artist, artUrl: t.album_art_url };
-      }
-      const username = m?.username || "me";
-      const blob = await makeRecapImage({
-        username,
-        avatarUrl: m?.avatar_url,
-        range: recapRange(recap),
-        // (the picture is seen by other people: "saved from you" → "saved from me")
-        stats: stats.map((s) => ({ ...s, label: s.label.replace(/\byou\b/, "me") })),
-        topArtist: d.top_artist ? { name: d.top_artist, count: d.top_artist_count } : null,
-        pick,
-      });
-      const text = `my week on PLAI 🎧 https://plai.delaneyprojects.xyz/profile/${username}`;
-      const file = new File([blob], "my-week-on-plai.png", { type: "image/png" });
-      if (navigator.canShare?.({ files: [file] })) {
-        try {
-          await navigator.share({ files: [file], text });
-        } catch (err) {
-          if ((err as Error)?.name !== "AbortError") throw err;
+    let cancelled = false;
+    let url: string | null = null;
+    (async () => {
+      try {
+        const [ex, artist, me] = await Promise.all([
+          (supabase as any).rpc("my_recap_extras", { p_end: recap.created_at }).then((r: any) => r.data || {}, () => ({})),
+          d.top_artist
+            ? supabase.functions.invoke("artist-details", { body: { artist: d.top_artist } }).then((r) => r.data, () => null)
+            : Promise.resolve(null),
+          supabase.from("profiles").select("username, avatar_url, pick_track_id, pick_set_at").eq("id", user.id).maybeSingle(),
+        ]);
+        if (cancelled) return;
+        setExtras(ex);
+        const photo = (artist as { photos?: { url: string }[] } | null)?.photos?.[0]?.url || null;
+        setArtistPhoto(photo);
+        const m = me.data as unknown as { username: string; avatar_url: string | null; pick_track_id: string | null; pick_set_at: string | null } | null;
+        let pick: { title: string; artist: string; artUrl: string | null } | null = null;
+        if (m?.pick_track_id && m.pick_set_at && Date.now() - new Date(m.pick_set_at).getTime() < 7 * 86400_000) {
+          const { data: t } = await supabase.from("tracks").select("title, artist, album_art_url").eq("id", m.pick_track_id).maybeSingle();
+          if (t) pick = { title: t.title, artist: t.artist, artUrl: t.album_art_url };
         }
+        const username = m?.username || "me";
+        const blob = await makeRecapImage({
+          username,
+          avatarUrl: m?.avatar_url,
+          range: recapRange(recap),
+          // (the picture is seen by other people: "saved from you" → "saved from me")
+          stats: stats.map((st) => ({ ...st, label: st.label.replace(/\byou\b/, "me") })),
+          topArtist: d.top_artist ? { name: d.top_artist, photoUrl: photo } : null,
+          topGenre: ex.top_genre || null,
+          newArtists: ex.new_artists || null,
+          pick,
+        });
+        if (cancelled) return;
+        url = URL.createObjectURL(blob);
+        setPicture({ blob, url, username });
+      } catch {
+        if (!cancelled) setPictureFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, recap.id]);
+
+  const share = async () => {
+    if (!picture) return;
+    const text = `my week on PLAI 🎧 https://plai.delaneyprojects.xyz/profile/${picture.username}`;
+    const file = new File([picture.blob], "my-week-on-plai.png", { type: "image/png" });
+    try {
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], text });
       } else {
-        setPreview(URL.createObjectURL(blob));
+        setPreview(picture.url);
         navigator.clipboard?.writeText(text).catch(() => {});
       }
-    } catch {
-      toast.error("couldn't make the picture — try again");
-    } finally {
-      setSharing(false);
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") toast.error("couldn't share — press and hold the picture to save it");
     }
   };
 
-  const rows: { label: string; value: React.ReactNode; onClick?: () => void }[] = [];
+  const rows: { label: string; value: React.ReactNode; onClick?: () => void; image?: string | null }[] = [];
   if (d.top_artist) {
     rows.push({
       label: "your top artist",
@@ -128,7 +155,22 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           {d.top_artist_count ? <span className="text-muted-foreground"> · {d.top_artist_count} songs liked</span> : null}
         </>
       ),
+      image: artistPhoto,
       onClick: () => go(`/artist/${encodeURIComponent(d.top_artist!)}`),
+    });
+  }
+  if (extras.top_genre) {
+    rows.push({ label: "your top genre", value: extras.top_genre });
+  }
+  if (extras.new_artists) {
+    rows.push({
+      label: "new to you",
+      value: (
+        <>
+          {extras.new_artists} {extras.new_artists === 1 ? "artist" : "artists"}
+          <span className="text-muted-foreground"> you liked for the first time</span>
+        </>
+      ),
     });
   }
   if (d.shared) {
@@ -225,6 +267,9 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
                   disabled={!r.onClick}
                   className="flex w-full items-center gap-3 py-3 text-left disabled:cursor-default"
                 >
+                  {r.image && (
+                    <img src={r.image} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="block text-[10px] uppercase tracking-wider text-primary">{r.label}</span>
                     <span className="block truncate text-sm text-foreground">{r.value}</span>
@@ -236,28 +281,42 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           </ul>
         )}
 
-        <button
-          onClick={share}
-          disabled={sharing}
-          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-medium text-primary-foreground disabled:opacity-60"
-        >
-          {sharing ? (
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />
-          ) : (
+        {/* the share picture, shown here first */}
+        <section className="mt-6 border-t border-border pt-5" aria-label="your share picture">
+          <p className="mb-3 text-center text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">your share picture</p>
+          <button
+            onClick={() => picture && setZoom(true)}
+            disabled={!picture}
+            aria-label="view the picture larger"
+            className="mx-auto block aspect-[9/16] w-[58%] max-w-[230px] overflow-hidden rounded-2xl border border-border bg-secondary shadow-xl"
+          >
+            {picture ? (
+              <img src={picture.url} alt="your week on PLAI, as a picture" className="h-full w-full object-cover" />
+            ) : pictureFailed ? (
+              <span className="flex h-full items-center justify-center px-4 text-center text-[11px] text-muted-foreground">
+                couldn't make the picture
+              </span>
+            ) : (
+              <span className="block h-full w-full animate-pulse" />
+            )}
+          </button>
+          <button
+            onClick={share}
+            disabled={!picture}
+            className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-sm font-medium text-primary-foreground disabled:opacity-60"
+          >
             <Share className="h-4 w-4" />
-          )}
-          share my week
-        </button>
-        <p className="mt-2 text-center text-[10px] text-muted-foreground">the picture shows only your own week, not your friends</p>
+            share my week
+          </button>
+          <p className="mt-2 text-center text-[10px] text-muted-foreground">only your own week is in the picture, not your friends</p>
+        </section>
       </div>
 
+      {zoom && picture && <ImageViewer images={[{ url: picture.url }]} start={0} onClose={() => setZoom(false)} />}
       {preview && (
         <div
           className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-background/95 p-6"
-          onClick={() => {
-            URL.revokeObjectURL(preview);
-            setPreview(null);
-          }}
+          onClick={() => setPreview(null)}
         >
           <img src={preview} alt="your week on PLAI picture" className="max-h-[70dvh] w-auto rounded-2xl border border-border" />
           <p className="max-w-xs text-center text-xs leading-relaxed text-muted-foreground">
