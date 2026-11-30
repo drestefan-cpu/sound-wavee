@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
-import { makeRecapImage } from "@/lib/recapImage";
+import { makeRecapImage, RECAP_TEMPLATES, type RecapImageInput, type RecapTemplate } from "@/lib/recapImage";
 import ImageViewer from "@/components/ImageViewer";
 
 /**
@@ -65,7 +65,17 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
   const { user } = useAuth();
   const navigate = useNavigate();
   const { panelRef, handlers, sheetStyle, backdropStyle, close } = useSheetDrag(onClose);
-  const [picture, setPicture] = useState<{ blob: Blob; url: string; username: string } | null>(null);
+  // the share picture: one per style, built when first chosen
+  const [input, setInput] = useState<RecapImageInput | null>(null);
+  const [template, setTemplate] = useState<RecapTemplate>(() => {
+    try {
+      return (localStorage.getItem("plai-recap-style") as RecapTemplate) || "artist";
+    } catch {
+      return "artist";
+    }
+  });
+  const [pictures, setPictures] = useState<Partial<Record<RecapTemplate, { blob: Blob; url: string }>>>({});
+  const picture = pictures[template] ? { ...pictures[template]!, username: input?.username || "me" } : null;
   const [pictureFailed, setPictureFailed] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -79,11 +89,10 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
     setTimeout(() => navigate(path), 230);
   };
 
-  // Gather the extras (genre, new artists, artist photo, your pick) and build the share picture
+  // Gather the extras (genre, new artists, artist photo, your song) for the recap and the pictures
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    let url: string | null = null;
     (async () => {
       try {
         const [ex, artist, me] = await Promise.all([
@@ -98,14 +107,29 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
         const photo = (artist as { photos?: { url: string }[] } | null)?.photos?.[0]?.url || null;
         setArtistPhoto(photo);
         const m = me.data as unknown as { username: string; avatar_url: string | null; pick_track_id: string | null; pick_set_at: string | null } | null;
-        let pick: { title: string; artist: string; artUrl: string | null } | null = null;
+        // the song: your song of the week, otherwise the last song you liked that week
+        let song: RecapImageInput["song"] = null;
         if (m?.pick_track_id && m.pick_set_at && Date.now() - new Date(m.pick_set_at).getTime() < 7 * 86400_000) {
           const { data: t } = await supabase.from("tracks").select("title, artist, album_art_url").eq("id", m.pick_track_id).maybeSingle();
-          if (t) pick = { title: t.title, artist: t.artist, artUrl: t.album_art_url };
+          if (t) song = { title: t.title, artist: t.artist, artUrl: t.album_art_url, isPick: true };
         }
-        const username = m?.username || "me";
-        const blob = await makeRecapImage({
-          username,
+        if (!song) {
+          const end = new Date(recap.created_at);
+          const { data: l } = await supabase
+            .from("likes")
+            .select("tracks(title, artist, album_art_url)")
+            .eq("user_id", user.id)
+            .lte("liked_at", end.toISOString())
+            .gte("liked_at", new Date(end.getTime() - 7 * 86400_000).toISOString())
+            .order("liked_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          const t = (l as unknown as { tracks: { title: string; artist: string; album_art_url: string | null } | null } | null)?.tracks;
+          if (t) song = { title: t.title, artist: t.artist, artUrl: t.album_art_url, isPick: false };
+        }
+        if (cancelled) return;
+        setInput({
+          username: m?.username || "me",
           avatarUrl: m?.avatar_url,
           range: recapRange(recap),
           // (the picture is seen by other people: "saved from you" → "saved from me")
@@ -113,21 +137,39 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           topArtist: d.top_artist ? { name: d.top_artist, photoUrl: photo } : null,
           topGenre: ex.top_genre || null,
           newArtists: ex.new_artists || null,
-          pick,
+          song,
         });
-        if (cancelled) return;
-        url = URL.createObjectURL(blob);
-        setPicture({ blob, url, username });
       } catch {
         if (!cancelled) setPictureFailed(true);
       }
     })();
     return () => {
       cancelled = true;
-      if (url) URL.revokeObjectURL(url);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, recap.id]);
+
+  // build the chosen style's picture (once)
+  useEffect(() => {
+    if (!input || pictures[template]) return;
+    let cancelled = false;
+    makeRecapImage(input, template)
+      .then((blob) => {
+        if (cancelled) return;
+        setPictures((p) => ({ ...p, [template]: { blob, url: URL.createObjectURL(blob) } }));
+      })
+      .catch(() => !cancelled && setPictureFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [input, template, pictures]);
+  useEffect(() => () => Object.values(pictures).forEach((p) => p && URL.revokeObjectURL(p.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const chooseTemplate = (t: RecapTemplate) => {
+    setTemplate(t);
+    try {
+      localStorage.setItem("plai-recap-style", t);
+    } catch {}
+  };
 
   const share = async () => {
     if (!picture) return;
@@ -300,6 +342,21 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
               <span className="block h-full w-full animate-pulse" />
             )}
           </button>
+          <div className="mt-4 flex justify-center gap-1.5" role="radiogroup" aria-label="picture style">
+            {RECAP_TEMPLATES.map((t) => (
+              <button
+                key={t.key}
+                role="radio"
+                aria-checked={template === t.key}
+                onClick={() => chooseTemplate(t.key)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  template === t.key ? "bg-foreground text-background" : "border border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
           <button
             onClick={share}
             disabled={!picture}
