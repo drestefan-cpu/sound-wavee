@@ -3,7 +3,7 @@
  * artists in common and PLAI's address. Drawn on a canvas in PLAI's night colours.
  */
 
-const C = {
+export const C = {
   bg: "#080B12",
   card: "#121A28",
   ring: "#1C2638",
@@ -11,17 +11,17 @@ const C = {
   pink: "#FF2D78",
   muted: "#6F8BAB",
 };
-const W = 1080;
-const H = 1920;
-const SANS = '"DM Sans", system-ui, sans-serif';
-const DISPLAY = '"Unbounded", "DM Sans", sans-serif';
+export const W = 1080;
+export const H = 1920;
+export const SANS = '"DM Sans", system-ui, sans-serif';
+export const DISPLAY = '"Unbounded", "DM Sans", sans-serif';
 
 export interface MatchPerson {
   username: string;
   avatarUrl?: string | null;
 }
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
+export function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -39,7 +39,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 /** Stars: fixed pattern so every image looks the same */
-function stars(ctx: CanvasRenderingContext2D) {
+export function stars(ctx: CanvasRenderingContext2D) {
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
   for (let i = 0; i < 140; i++) {
@@ -55,7 +55,7 @@ function stars(ctx: CanvasRenderingContext2D) {
   ctx.globalAlpha = 1;
 }
 
-async function avatar(ctx: CanvasRenderingContext2D, person: MatchPerson, cx: number, cy: number, r: number) {
+export async function avatar(ctx: CanvasRenderingContext2D, person: MatchPerson, cx: number, cy: number, r: number) {
   // ring of background colour so overlapping photos read as two
   ctx.fillStyle = C.bg;
   ctx.beginPath();
@@ -83,7 +83,7 @@ async function avatar(ctx: CanvasRenderingContext2D, person: MatchPerson, cx: nu
 }
 
 /** Shrinks text until it fits the width */
-function fitText(ctx: CanvasRenderingContext2D, text: string, weight: number, size: number, maxWidth: number) {
+export function fitText(ctx: CanvasRenderingContext2D, text: string, weight: number, size: number, maxWidth: number) {
   let s = size;
   do {
     ctx.font = `${weight} ${s}px ${SANS}`;
@@ -144,7 +144,7 @@ function pills(
   return y + shown.length * (h + gap) - gap;
 }
 
-function heading(ctx: CanvasRenderingContext2D, text: string, y: number) {
+export function heading(ctx: CanvasRenderingContext2D, text: string, y: number) {
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = C.muted;
@@ -154,7 +154,7 @@ function heading(ctx: CanvasRenderingContext2D, text: string, y: number) {
   ctx.letterSpacing = "0px";
 }
 
-function clip(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
+export function clip(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
   if (ctx.measureText(text).width <= maxW) return text;
   let t = text;
   while (t.length > 1 && ctx.measureText(t + "…").width > maxW) t = t.slice(0, -1);
@@ -168,7 +168,7 @@ export interface MatchSong {
 }
 
 /** Song rows: artwork, title, artist. Returns the y below them. */
-async function songRows(ctx: CanvasRenderingContext2D, songs: MatchSong[], y: number): Promise<number> {
+export async function songRows(ctx: CanvasRenderingContext2D, songs: MatchSong[], y: number): Promise<number> {
   const art = 104;
   const rowH = art + 22;
   const left = 140;

@@ -4,7 +4,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import PageHeader from "@/components/PageHeader";
 import BottomNav from "@/components/BottomNav";
-import { Bell, UserPlus, Heart, Disc, Send, Music, CalendarHeart, MessageCircle } from "lucide-react";
+import { Bell, UserPlus, Heart, Disc, Send, Music, CalendarHeart, MessageCircle, X } from "lucide-react";
+import SwipeToDismiss from "@/components/SwipeToDismiss";
+import { RecapSheet, loadLatestRecap, type Recap } from "@/components/WeeklyRecapCard";
+import { NOTIFICATIONS_CHANGED } from "@/hooks/useUnreadNotifications";
 
 interface Notification {
   id: string;
@@ -77,6 +80,32 @@ const Notifications = () => {
   const { user, loading: authLoading } = useAuth();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [recap, setRecap] = useState<Recap | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const changed = () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
+  // Notifications stay until you swipe them away (or clear them all)
+  const remove = (id: string) => {
+    setNotifications((list) => list.filter((n) => n.id !== id));
+    (supabase.from("notifications" as any).delete().eq("id", id) as any).then(changed);
+  };
+  const clearAll = async () => {
+    if (!user) return;
+    if (!confirmClear) {
+      setConfirmClear(true);
+      setTimeout(() => setConfirmClear(false), 3000);
+      return;
+    }
+    setNotifications([]);
+    setConfirmClear(false);
+    await (supabase.from("notifications" as any).delete().eq("user_id", user.id) as any);
+    changed();
+  };
+  const openRecap = async () => {
+    if (!user) return;
+    const r = await loadLatestRecap(user.id);
+    if (r) setRecap(r);
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -97,6 +126,7 @@ const Notifications = () => {
           .from("notifications" as any)
           .update({ read: true } as any)
           .in("id", unreadIds) as any);
+        changed(); // the bell's dot goes away now (they stay listed, still highlighted, until removed)
       }
     };
     load();
@@ -109,6 +139,14 @@ const Notifications = () => {
     <div className="min-h-screen bg-background pb-20">
       <PageHeader title="Notifications" />
       <main className="mx-auto max-w-feed px-4 py-4">
+        {loaded && notifications.length > 0 && (
+          <div className="mb-2 flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+            <span>swipe left to remove</span>
+            <button onClick={clearAll} className={confirmClear ? "font-medium text-destructive" : "hover:text-foreground"}>
+              {confirmClear ? "tap again to clear all" : "clear all"}
+            </button>
+          </div>
+        )}
         {!loaded ? (
           <div className="space-y-3">
             {[1, 2, 3].map((i) => (
@@ -140,11 +178,12 @@ const Notifications = () => {
                     : n.data?.actor_username ? `@${n.data.actor_username}` : "someone";
               const trackInfo = n.data?.track_title ? ` · ${n.data.track_title}` : "";
               return (
+                <SwipeToDismiss key={n.id} onDismiss={() => remove(n.id)}>
                 <div
-                  key={n.id}
-                  className={`flex items-start gap-3 rounded-xl px-3 py-3 transition-colors duration-150 ${
+                  className={`group flex items-start gap-3 rounded-xl px-3 py-3 transition-colors duration-150 ${
                     !n.read ? "bg-primary/5" : ""
-                  }`}
+                  } ${n.type === "weekly_recap" ? "cursor-pointer" : ""}`}
+                  onClick={n.type === "weekly_recap" ? openRecap : undefined}
                 >
                   <div className="flex-shrink-0 mt-0.5">
                     {n.data?.actor_avatar ? (
@@ -166,9 +205,9 @@ const Notifications = () => {
                           {actorName}
                         </Link>
                       ) : n.type === "weekly_recap" ? (
-                        <Link to="/feed?recap=1" className="font-medium hover:underline">
+                        <button onClick={openRecap} className="font-medium hover:underline">
                           {actorName}
-                        </Link>
+                        </button>
                       ) : n.type === "pick_reminder" ? (
                         <Link to="/profile" className="font-medium hover:underline">
                           {actorName}
@@ -191,8 +230,11 @@ const Notifications = () => {
                         {n.data.track_title} — {n.data.track_artist}
                       </p>
                     )}
-                    {n.type === "weekly_recap" && n.data?.summary && (
-                      <p className="text-xs text-muted-foreground/70 mt-0.5">{n.data.summary}</p>
+                    {n.type === "weekly_recap" && (
+                      <p className="text-xs text-muted-foreground/70 mt-0.5">
+                        {n.data?.summary}
+                        <span className="ml-1 font-medium text-primary">open →</span>
+                      </p>
                     )}
                     {(n.type === "recommendation" || n.type === "rec_reply") && n.data?.message && (
                       <p className="text-xs text-foreground/80 mt-1 italic truncate">“{n.data.message}”</p>
@@ -204,12 +246,25 @@ const Notifications = () => {
                   {!n.read && (
                     <span className="h-2 w-2 rounded-full bg-primary flex-shrink-0 mt-2" />
                   )}
+                  {/* (on a computer: hover to remove) */}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      remove(n.id);
+                    }}
+                    aria-label="remove notification"
+                    className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus:opacity-100 group-hover:opacity-100 sm:flex"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
+                </SwipeToDismiss>
               );
             })}
           </div>
         )}
       </main>
+      {recap && <RecapSheet recap={recap} onClose={() => setRecap(null)} />}
       <BottomNav />
     </div>
   );

@@ -2,6 +2,7 @@ import PushPrompt from "@/components/PushPrompt";
 import WeeklyRecapCard from "@/components/WeeklyRecapCard";
 import FriendsPicks from "@/components/FriendsPicks";
 import { applyPendingInvite } from "@/lib/invite";
+import { syncMyMusic } from "@/lib/syncMyMusic";
 import ConnectionNotice from "@/components/ConnectionNotice";
 import PageTip from "@/components/PageTip";
 import { FRIENDS_TIPS, DISCOVER_TIPS } from "@/lib/tips";
@@ -666,13 +667,8 @@ const Feed = () => {
     if (liveState === "syncing") return;
     setLiveState("syncing");
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      await supabase.functions.invoke("sync-spotify-likes", {
-        body: { user_id: user?.id },
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
+      // sync every music app you've connected (not just Spotify), then reload the feed
+      if (user) await syncMyMusic(user.id);
       const ids = await loadFollowing();
       await loadFeed(ids);
       setLiveState("live");
