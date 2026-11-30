@@ -320,7 +320,7 @@ const TrendingSection = ({
       <section className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1.5">
             <div>
-              <SectionHeading>top songs right now</SectionHeading>
+              <SectionHeading>top songs</SectionHeading>
               <p className="text-xs text-muted-foreground">the Apple Music chart, updated twice a day</p>
             </div>
             {/* country picker: a chip with the phone's own list picker underneath */}
