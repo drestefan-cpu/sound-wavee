@@ -1,11 +1,11 @@
 /**
- * Section headings in the logo's style: PLAI's display face in capitals, small and tight, with
- * "PLAI" written like the logo (pink AI). Used for Discover's sections.
+ * Section headings (Discover): the app's text face, semibold and slightly tightened, lowercase like
+ * the rest of PLAI's voice. "PLAI" keeps the logo's pink AI.
  */
 const SectionHeading = ({ children, className = "" }: { children: string; className?: string }) => {
-  const parts = children.toUpperCase().split("PLAI");
+  const parts = children.split("PLAI");
   return (
-    <h3 className={`mb-1 font-display text-[15px] leading-tight tracking-[0.01em] text-foreground ${className}`}>
+    <h3 className={`mb-0.5 text-[17px] font-semibold leading-snug tracking-[-0.01em] text-foreground ${className}`}>
       {parts.map((p, i) => (
         <span key={i}>
           {p}
