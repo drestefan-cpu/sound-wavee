@@ -19,7 +19,7 @@ import PageHeader from "@/components/PageHeader";
 import FlappyBird from "@/components/FlappyBird";
 import UnifiedTrackCard from "@/components/UnifiedTrackCard";
 import ForYouTab from "@/components/profile/ForYouTab";
-import { shareInvite } from "@/lib/invite";
+import { inviteLink, shareInvite } from "@/lib/invite";
 import SongOfWeek from "@/components/SongOfWeek";
 import TasteMatchSheet, { type TasteMatch } from "@/components/TasteMatchSheet";
 import ShareStats from "@/components/profile/ShareStats";
@@ -1722,34 +1722,73 @@ const Profile = () => {
 
       {showQR && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
           onClick={() => setShowQR(false)}
         >
           <div
-            className="bg-card border border-border rounded-2xl p-6 max-w-xs w-full mx-4 text-center relative"
+            className="relative mx-4 w-full max-w-xs rounded-3xl border border-border bg-card p-6 text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               onClick={() => setShowQR(false)}
-              className="absolute top-3 right-3 text-muted-foreground hover:text-foreground"
+              aria-label="close"
+              className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
             >
               <X className="h-5 w-5" />
             </button>
-            <div className="flex justify-center mb-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-primary">
+              {isOwnProfile ? "scan to join me on PLAI" : `@${profile?.username || "user"} on PLAI`}
+            </p>
+            {/* dark on white: phone cameras read it far more reliably than light-on-dark */}
+            <div className="mx-auto mt-4 w-fit rounded-2xl bg-white p-4 shadow-lg">
               <QRCodeSVG
-                value={`${APP_URL}/profile/${profile?.username || profile?.id}`}
-                size={180}
-                bgColor="transparent"
-                fgColor="hsl(var(--foreground))"
+                value={
+                  isOwnProfile && profile?.username
+                    ? inviteLink(profile.username)
+                    : `${APP_URL}/profile/${profile?.username || profile?.id}`
+                }
+                size={216}
+                level="H"
+                bgColor="#ffffff"
+                fgColor="#080B12"
+                imageSettings={{ src: "/icon-192.png", height: 48, width: 48, excavate: true }}
               />
             </div>
-            <p className="text-sm text-foreground mb-1">@{profile?.username || "user"}</p>
-            <button
-              onClick={copyProfileLink}
-              className="flex items-center justify-center gap-2 mx-auto rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all duration-150 hover:bg-primary/80 mt-3"
-            >
-              <Copy className="h-4 w-4" /> copy profile link
-            </button>
+            <p className="mt-4 text-sm font-medium text-foreground">@{profile?.username || "user"}</p>
+            {isOwnProfile && (
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                They point their camera here, sign up, and you follow each other automatically.
+              </p>
+            )}
+            <div className="mt-4 flex justify-center gap-2">
+              {isOwnProfile && profile?.username ? (
+                <>
+                  <button
+                    onClick={() => shareInvite(profile.username!)}
+                    className="rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/80"
+                  >
+                    share invite
+                  </button>
+                  <button
+                    onClick={() =>
+                      navigator.clipboard
+                        .writeText(inviteLink(profile.username!))
+                        .then(() => toast.success("invite link copied"), () => toast(inviteLink(profile.username!)))
+                    }
+                    className="flex items-center gap-1.5 rounded-full border border-border px-4 py-2 text-sm text-foreground hover:border-primary/50"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> copy
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={copyProfileLink}
+                  className="flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/80"
+                >
+                  <Copy className="h-4 w-4" /> copy profile link
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
