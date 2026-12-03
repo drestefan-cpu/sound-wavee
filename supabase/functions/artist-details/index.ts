@@ -41,7 +41,7 @@ async function getJson(url: string, headers: Record<string, string> = {}) {
 }
 
 const same = (a?: string, b?: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase()
-const isPlaceholder = (id: string | null) => /^(tidal_|apple:|yt:|share:)/.test(id || "")
+const isPlaceholder = (id: string | null) => /^(tidal_|apple:|yt:|share:|deezer:)/.test(id || "")
 
 // ── Apple Music: portrait, genres, latest releases ────────────────────────────
 async function fromApple(name: string, appleSongId: string | null, isrc: string | null) {

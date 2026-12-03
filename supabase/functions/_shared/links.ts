@@ -6,6 +6,7 @@
 //                            spotify_track_id holds a placeholder like "tidal_…")
 //   • its Apple Music ID  → tracks.apple_music_id   (for songs that don't have one yet)
 //   • its Tidal ID        → tracks.tidal_track_id   (for songs that don't have one yet)
+//   • its Deezer ID       → tracks.deezer_track_id  (for songs that don't have one yet)
 // Uses PLAI's own app credentials, never a user's token. Search links remain the fallback for
 // anything we can't match.
 
@@ -14,6 +15,8 @@ import { getSpotifyAppToken } from "./spotify.ts"
 
 /** Songs looked up on the other apps are re-checked after this many days */
 const RECHECK_DAYS = 7
+/** Deezer lookups per call (one request per song) */
+const DEEZER_LIMIT = 80
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const b64url = (s: string) => btoa(s).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_")
 
@@ -38,12 +41,12 @@ export async function generateAppleDeveloperToken(): Promise<string | null> {
   }
 }
 
-const isPlaceholderSpotifyId = (id: string | null) => /^(tidal_|apple:|yt:|share:)/.test(id || "")
+const isPlaceholderSpotifyId = (id: string | null) => /^(tidal_|apple:|yt:|share:|deezer:)/.test(id || "")
 
-export type LinkResult = { checked: number; spotifyFound: number; appleFound: number; tidalFound: number }
+export type LinkResult = { checked: number; spotifyFound: number; appleFound: number; tidalFound: number; deezerFound?: number }
 
 /**
- * Fills in missing Spotify / Apple Music IDs for the given PLAI track ids.
+ * Fills in missing Spotify / Apple Music / Tidal / Deezer IDs for the given PLAI track ids.
  * `spotifyLimit` bounds the one-at-a-time Spotify searches per call; the rest fill in later.
  */
 export async function resolveTrackLinks(
@@ -52,7 +55,7 @@ export async function resolveTrackLinks(
   opts: { spotifyLimit?: number } = {},
 ): Promise<LinkResult> {
   const spotifyLimit = opts.spotifyLimit ?? 60
-  const result: LinkResult = { checked: 0, spotifyFound: 0, appleFound: 0, tidalFound: 0 }
+  const result: LinkResult = { checked: 0, spotifyFound: 0, appleFound: 0, tidalFound: 0, deezerFound: 0 }
   if (trackIds.length === 0) return result
 
   // Skip songs looked up in the last 7 days (most unmatched songs stay unmatched; no need to ask every sync)
@@ -107,12 +110,12 @@ export async function resolveTrackLinks(
     }
   }
 
-  type Row = { id: string; isrc: string; spotify_track_id: string | null; spotify_link_id: string | null; apple_music_id: string | null; tidal_track_id: string | null }
+  type Row = { id: string; isrc: string; spotify_track_id: string | null; spotify_link_id: string | null; apple_music_id: string | null; tidal_track_id: string | null; deezer_track_id: string | null }
   const rows: Row[] = []
   for (let i = 0; i < trackIds.length; i += 100) {
     const { data } = await admin
       .from("tracks")
-      .select("id, isrc, spotify_track_id, spotify_link_id, apple_music_id, tidal_track_id")
+      .select("id, isrc, spotify_track_id, spotify_link_id, apple_music_id, tidal_track_id, deezer_track_id")
       .in("id", trackIds.slice(i, i + 100))
       .not("isrc", "is", null)
     rows.push(...((data || []) as Row[]))
@@ -213,6 +216,20 @@ export async function resolveTrackLinks(
     }
   }
 
+  // ── Deezer: any song without a Deezer ID (Deezer's open API, one ISRC per request, ~8 a second) ──
+  // capped per call so a big first sync stays quick; the rest are left unchecked and fill in next time
+  const wantDeezer = rows.filter((r) => !r.deezer_track_id)
+  for (const r of wantDeezer.slice(DEEZER_LIMIT)) deferred.add(r.id)
+  for (const row of wantDeezer.slice(0, DEEZER_LIMIT)) {
+    const deezerId = await findDeezerIdByIsrc(row.isrc)
+    if (deezerId === "slow-down") break // the rest fill in next time
+    if (deezerId) {
+      await admin.from("tracks").update({ deezer_track_id: deezerId }).eq("id", row.id).is("deezer_track_id", null)
+      result.deezerFound!++
+    }
+    await sleep(120)
+  }
+
   // Remember these were looked up (songs without an ISRC count too: there's nothing to match them by)
   const checkedIds = trackIds.filter((id) => !deferred.has(id))
   for (let i = 0; i < checkedIds.length; i += 200) {
@@ -220,6 +237,20 @@ export async function resolveTrackLinks(
   }
 
   return result
+}
+
+/** A song's Deezer ID from its ISRC (Deezer's open API, no key needed). */
+export async function findDeezerIdByIsrc(isrc: string): Promise<string | null | "slow-down"> {
+  try {
+    const res = await fetch(`https://api.deezer.com/track/isrc:${encodeURIComponent(isrc)}`)
+    if (!res.ok) return null
+    const data = await res.json()
+    // Deezer answers 200 with { error: { code: 4 } } when asked to slow down
+    if (data?.error?.code === 4) return "slow-down"
+    return data?.id ? String(data.id) : null
+  } catch {
+    return null
+  }
 }
 
 /** PLAI's own TIDAL app token (client-credentials flow) for catalogue lookups. */

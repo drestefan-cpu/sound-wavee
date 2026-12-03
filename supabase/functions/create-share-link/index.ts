@@ -26,7 +26,7 @@ function generateShortId(): string {
 // Supabase runs background work after the response with EdgeRuntime.waitUntil
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | undefined
 
-const PLACEHOLDER_SPOTIFY_ID = /^(tidal_|apple:|yt:|share:)/
+const PLACEHOLDER_SPOTIFY_ID = /^(tidal_|apple:|yt:|share:|deezer:)/
 
 function detectPlatform(url: string): string {
   try {
@@ -142,6 +142,7 @@ serve(async (req) => {
   let apple_music_id: string | null = null
   let youtube_video_id: string | null = null
   let tidalIdFromUrl: string | null = null
+  let deezerIdFromUrl: string | null = null
 
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!)
 
@@ -272,6 +273,7 @@ serve(async (req) => {
   else if (platform === "deezer") {
     const match = new URL(url).pathname.match(/\/track\/([0-9]+)/)
     if (match) {
+      deezerIdFromUrl = match[1]
       try {
         const res = await fetch(`https://api.deezer.com/track/${match[1]}`)
         if (res.ok) {
@@ -362,10 +364,11 @@ serve(async (req) => {
       if (apple_music_id && !existingTrack.apple_music_id) updates.apple_music_id = apple_music_id
       if (youtube_video_id && !existingTrack.youtube_video_id) updates.youtube_video_id = youtube_video_id
       if (tidalIdFromUrl && !existingTrack.tidal_track_id) updates.tidal_track_id = tidalIdFromUrl
+      if (deezerIdFromUrl && !existingTrack.deezer_track_id) updates.deezer_track_id = deezerIdFromUrl
       // Replace a missing or "share:" placeholder Spotify ID with the real one
       if (spotify_track_id && (!existingTrack.spotify_track_id || existingTrack.spotify_track_id.startsWith("share:"))) updates.spotify_track_id = spotify_track_id
       // Songs from Tidal / Apple / YouTube keep their placeholder ID; store the real Spotify ID alongside it
-      else if (spotify_track_id && /^(tidal_|apple:|yt:)/.test(existingTrack.spotify_track_id || "") && !existingTrack.spotify_link_id) updates.spotify_link_id = spotify_track_id
+      else if (spotify_track_id && /^(tidal_|apple:|yt:|deezer:)/.test(existingTrack.spotify_track_id || "") && !existingTrack.spotify_link_id) updates.spotify_link_id = spotify_track_id
       if (isrc && !existingTrack.isrc) updates.isrc = isrc
       if (album_art_url && !existingTrack.album_art_url) updates.album_art_url = album_art_url
       if (Object.keys(updates).length > 0) {
@@ -391,6 +394,7 @@ serve(async (req) => {
           apple_music_id,
           youtube_video_id,
           tidal_track_id: tidalIdFromUrl,
+          deezer_track_id: deezerIdFromUrl,
           short_id: shortId,
           track_source: "share",
         }).select("id").single()

@@ -7,7 +7,7 @@ export const FRIENDS_TIPS: TipStep[] = [
   {
     icon: Users,
     title: "your friends' music",
-    body: "When a friend likes a song on Spotify, Apple Music, Tidal or YouTube Music, it shows up here by itself.",
+    body: "When a friend likes a song on Spotify, Apple Music, Tidal, YouTube Music or Deezer, it shows up here by itself.",
   },
   {
     icon: Heart,

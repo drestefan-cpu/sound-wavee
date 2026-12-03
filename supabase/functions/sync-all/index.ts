@@ -14,6 +14,7 @@ const PLATFORMS = [
   { fn: "sync-tidal-likes", column: "tidal_refresh_token" },
   { fn: "sync-youtube-likes", column: "youtube_refresh_token" },
   { fn: "spotify-playlist", column: "spotify_playlist_id" }, // public-playlist fallback for Spotify
+  { fn: "deezer-playlist", column: "deezer_playlist_id" }, // Deezer listeners: a public Deezer playlist
 ] as const
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

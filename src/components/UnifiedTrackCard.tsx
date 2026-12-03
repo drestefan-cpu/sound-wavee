@@ -21,6 +21,7 @@ export interface UnifiedTrackData {
   spotifyLinkId?: string | null;
   tidalTrackId?: string | null;
   amazonMusicId?: string | null;
+  deezerTrackId?: string | null;
   /** 6-character share code → short links like plai.delaneyprojects.xyz/s/abc123 */
   shortId?: string | null;
   likeId?: string;
@@ -86,7 +87,7 @@ const UnifiedTrackCard = ({
 
   const trackDbId = track.trackDbId || track.id;
   const saved = isSavedProp !== undefined ? isSavedProp : isGloballySaved(trackDbId);
-  const trackUrl = getTrackUrl(preferredPlatform, track.spotifyTrackId, track.title, track.artist, track.appleMusicId, track.spotifyLinkId, track.tidalTrackId, track.amazonMusicId);
+  const trackUrl = getTrackUrl(preferredPlatform, track.spotifyTrackId, track.title, track.artist, track.appleMusicId, track.spotifyLinkId, track.tidalTrackId, track.amazonMusicId, track.deezerTrackId, trackDbId);
   const isCurrentlyPlaying = false;
   const isOwnTrack = !!sourceUserId && sourceUserId === user?.id;
 

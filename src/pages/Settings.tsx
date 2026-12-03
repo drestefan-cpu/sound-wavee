@@ -39,6 +39,7 @@ const platformOptions = [
   { value: "youtube_music", label: "YouTube Music" },
   { value: "tidal", label: "Tidal" },
   { value: "amazon_music", label: "Amazon Music" },
+  { value: "deezer", label: "Deezer" },
 ];
 
 const APIKEY = SUPABASE_PUBLISHABLE_KEY;
@@ -85,8 +86,9 @@ const SettingsPage = () => {
       const reqEmail = localStorage.getItem("plai-spotify-request-email");
       if (reqEmail && user && !user.is_anonymous) (supabase as any).rpc("link_spotify_request", { p_email: reqEmail }).then(() => {}, () => {});
     } catch {}
-    if (window.location.hash === "#connected-platforms") {
-      setTimeout(() => document.getElementById("connected-platforms")?.scrollIntoView({ behavior: "smooth" }), 400);
+    const hash = window.location.hash.slice(1);
+    if (hash === "connected-platforms" || hash === "deezer") {
+      setTimeout(() => document.getElementById(hash)?.scrollIntoView({ behavior: "smooth", block: "center" }), 400);
     }
   }, []);
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
@@ -108,6 +110,9 @@ const SettingsPage = () => {
   const [tidalConnected, setTidalConnected] = useState(false);
   const [spotifyConnected, setSpotifyConnected] = useState(false);
   const [spotifyPlaylist, setSpotifyPlaylist] = useState<{ name: string | null; syncedAt: string | null }>({ name: null, syncedAt: null });
+  const [deezerPlaylist, setDeezerPlaylist] = useState<{ name: string | null; syncedAt: string | null }>({ name: null, syncedAt: null });
+  // Deezer's playlist box opens by itself right after a Deezer sign-up (/settings#deezer)
+  const [deezerOpen, setDeezerOpen] = useState(() => typeof window !== "undefined" && window.location.hash === "#deezer");
   const [youtubeConnected, setYoutubeConnected] = useState(false);
   const [appleConnected, setAppleConnected] = useState(false);
   const [syncSpotify, setSyncSpotify] = useState(true);
@@ -153,6 +158,10 @@ const SettingsPage = () => {
         setSpotifyPlaylist({
           name: (data as any).spotify_playlist_name || null,
           syncedAt: (data as any).spotify_playlist_synced_at || null,
+        });
+        setDeezerPlaylist({
+          name: (data as any).deezer_playlist_name || null,
+          syncedAt: (data as any).deezer_playlist_synced_at || null,
         });
         setYoutubeConnected(!!(data as any).youtube_access_token);
         setAppleConnected(!!(data as any).apple_music_user_token);
@@ -736,7 +745,7 @@ const SettingsPage = () => {
           {isAppleMobile() ? (
             <>
               <p className="text-xs text-muted-foreground mb-3">
-                add "Share with PLAI" to your iPhone share sheet — share a song from Spotify, Apple Music, Tidal or YouTube Music and get a PLAI link that plays everywhere
+                add "Share with PLAI" to your iPhone share sheet — share a song from Spotify, Apple Music, Tidal, YouTube Music or Deezer and get a PLAI link that plays everywhere
               </p>
               <a
                 href={SHORTCUT_INSTALL_URL}
@@ -916,6 +925,29 @@ const SettingsPage = () => {
                     <span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform duration-150 ${syncYoutube ? "translate-x-5" : "translate-x-1"}`} />
                   </button>
                 </div>
+              )}
+            </div>
+
+            {/* Deezer — Deezer doesn't let new apps connect accounts, so a public playlist is synced */}
+            <div id="deezer" className="scroll-mt-20">
+              <div className="flex items-center gap-3">
+                <span className={`h-2 w-2 rounded-full ${deezerPlaylist.name ? "bg-green-500" : "bg-muted"}`} />
+                <span className="text-sm text-foreground">Deezer</span>
+                {deezerPlaylist.name ? (
+                  <span className="ml-auto text-xs text-muted-foreground">via playlist</span>
+                ) : !deezerOpen ? (
+                  <button onClick={() => setDeezerOpen(true)} className="ml-auto text-xs text-primary hover:underline">
+                    add a playlist →
+                  </button>
+                ) : null}
+              </div>
+              {(deezerOpen || deezerPlaylist.name) && (
+                <SpotifyPlaylistSync
+                  service="deezer"
+                  playlistName={deezerPlaylist.name}
+                  syncedAt={deezerPlaylist.syncedAt}
+                  onChange={setDeezerPlaylist}
+                />
               )}
             </div>
 

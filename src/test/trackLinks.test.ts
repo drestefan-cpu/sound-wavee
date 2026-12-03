@@ -28,4 +28,17 @@ describe("play links", () => {
       "https://music.apple.com/search?term=Unicorn%20Purp%20Future",
     );
   });
+
+  it("opens Deezer: exact song, then PLAI's on-the-spot lookup, then a search", () => {
+    const id = "ff3a3559-8303-443e-b514-88bd559d3e60";
+    expect(getTrackUrl("deezer", "abc", "S", "A", null, null, null, null, "4379897111")).toBe("https://www.deezer.com/track/4379897111");
+    expect(getTrackUrl("deezer", "deezer:42", "S", "A")).toBe("https://www.deezer.com/track/42");
+    expect(getTrackUrl("deezer", "abc", "S", "A", null, null, null, null, null, id)).toBe(`/api/deezer?id=${id}`);
+    expect(getTrackUrl("deezer", "abc", "Unicorn Purp", "Future")).toBe("https://www.deezer.com/search/Unicorn%20Purp%20Future");
+  });
+
+  it("never sends a Deezer placeholder to Spotify", () => {
+    expect(getRealSpotifyId("deezer:42", null)).toBeUndefined();
+    expect(getTrackPlatform("deezer:42")).toBe("deezer");
+  });
 });

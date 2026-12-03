@@ -33,6 +33,8 @@ const projectUrl = (platform: string, p: ReleaseProject) => {
       return `https://music.youtube.com/search?q=${q}`;
     case "amazon_music":
       return `https://music.amazon.com/search/${q}`;
+    case "deezer":
+      return `https://www.deezer.com/search/${q}`;
     default:
       return p.spotifyAlbumId ? `https://open.spotify.com/album/${p.spotifyAlbumId}` : `https://open.spotify.com/search/${q}`;
   }

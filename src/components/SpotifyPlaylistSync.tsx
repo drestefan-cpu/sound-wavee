@@ -4,9 +4,35 @@ import { RefreshCw } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 
 /**
- * Settings → Spotify, for people who can't connect Spotify: sync a public playlist instead.
+ * Settings → Spotify (for people who can't connect Spotify) and Settings → Deezer (Deezer doesn't
+ * let new apps connect accounts): sync a public playlist instead.
  * Paste link → check (shows the playlist) → use it. Then: sync now / change / remove.
  */
+
+type Service = "spotify" | "deezer";
+
+const COPY: Record<Service, { fn: string; intro: React.ReactNode; placeholder: string }> = {
+  spotify: {
+    fn: "spotify-playlist",
+    intro: (
+      <>
+        Can't connect Spotify? Sync a <span className="text-foreground">public playlist</span> instead. Add the songs you love to
+        it and they'll show up for friends. In Spotify: open the playlist → ⋯ → Share → Copy link.
+      </>
+    ),
+    placeholder: "open.spotify.com/playlist/…",
+  },
+  deezer: {
+    fn: "deezer-playlist",
+    intro: (
+      <>
+        Deezer doesn't let apps connect accounts, so PLAI syncs a <span className="text-foreground">public playlist</span>: your
+        Favourite tracks, or any playlist of songs you love. In Deezer: open it → ⋯ → Share → Copy link.
+      </>
+    ),
+    placeholder: "deezer.com/playlist/…",
+  },
+};
 
 interface PlaylistSummary {
   id: string;
@@ -18,6 +44,7 @@ interface PlaylistSummary {
 }
 
 interface Props {
+  service?: Service;
   playlistName: string | null;
   syncedAt: string | null;
   onChange: (p: { name: string | null; syncedAt: string | null }) => void;
@@ -30,8 +57,8 @@ const ago = (ts: string) => {
   return hrs < 24 ? `${hrs}h ago` : `${Math.round(hrs / 24)}d ago`;
 };
 
-const call = async (body: Record<string, unknown>) => {
-  const { data, error } = await supabase.functions.invoke("spotify-playlist", { body });
+const call = async (fn: string, body: Record<string, unknown>) => {
+  const { data, error } = await supabase.functions.invoke(fn, { body });
   if (error) {
     // The function's own message (e.g. "make sure it's public") is in the response body
     let message = "something went wrong — try again";
@@ -44,7 +71,8 @@ const call = async (body: Record<string, unknown>) => {
   return data;
 };
 
-const SpotifyPlaylistSync = ({ playlistName, syncedAt, onChange }: Props) => {
+const SpotifyPlaylistSync = ({ service = "spotify", playlistName, syncedAt, onChange }: Props) => {
+  const copy = COPY[service];
   const [editing, setEditing] = useState(!playlistName);
   const [url, setUrl] = useState("");
   const [preview, setPreview] = useState<PlaylistSummary | null>(null);
@@ -55,7 +83,7 @@ const SpotifyPlaylistSync = ({ playlistName, syncedAt, onChange }: Props) => {
     setBusy("check");
     setPreview(null);
     try {
-      const data = await call({ action: "preview", url });
+      const data = await call(copy.fn, { action: "preview", url });
       setPreview(data.playlist);
     } catch (e) {
       toast.error((e as Error).message);
@@ -67,7 +95,7 @@ const SpotifyPlaylistSync = ({ playlistName, syncedAt, onChange }: Props) => {
   const connect = async () => {
     setBusy("connect");
     try {
-      const data = await call({ action: "connect", url });
+      const data = await call(copy.fn, { action: "connect", url });
       onChange({ name: data.playlist.name, syncedAt: new Date().toISOString() });
       toast.success(`synced ${data.count} songs from “${data.playlist.name}”`);
       setEditing(false);
@@ -83,7 +111,7 @@ const SpotifyPlaylistSync = ({ playlistName, syncedAt, onChange }: Props) => {
   const syncNow = async () => {
     setBusy("sync");
     try {
-      const data = await call({ action: "sync" });
+      const data = await call(copy.fn, { action: "sync" });
       onChange({ name: data.playlist?.name || playlistName, syncedAt: new Date().toISOString() });
       toast.success(`up to date — ${data.count} songs`);
     } catch (e) {
@@ -96,7 +124,7 @@ const SpotifyPlaylistSync = ({ playlistName, syncedAt, onChange }: Props) => {
   const remove = async () => {
     setBusy("remove");
     try {
-      await call({ action: "disconnect" });
+      await call(copy.fn, { action: "disconnect" });
       onChange({ name: null, syncedAt: null });
       setEditing(true);
       toast("playlist removed — songs already in your collection stay");
@@ -131,20 +159,17 @@ const SpotifyPlaylistSync = ({ playlistName, syncedAt, onChange }: Props) => {
 
   return (
     <div className="ml-5 mt-2 space-y-2">
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Can't connect Spotify? Sync a <span className="text-foreground">public playlist</span> instead. Add the songs you love to
-        it and they'll show up for friends. In Spotify: open the playlist → ⋯ → Share → Copy link.
-      </p>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">{copy.intro}</p>
       <div className="flex gap-2">
         <input
-          id="spotify-playlist-url"
+          id={`${service}-playlist-url`}
           value={url}
           onChange={(e) => {
             setUrl(e.target.value);
             setPreview(null);
           }}
           onKeyDown={(e) => e.key === "Enter" && check()}
-          placeholder="open.spotify.com/playlist/…"
+          placeholder={copy.placeholder}
           inputMode="url"
           autoCapitalize="off"
           autoCorrect="off"

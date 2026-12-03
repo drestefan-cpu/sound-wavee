@@ -3,7 +3,7 @@ import { useParams, useSearchParams, Link } from "react-router-dom";
 import { Music, Link as LinkIcon } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { getRealSpotifyId, getAppleMusicId, extractYouTubeVideoId, tidalTrackUrl, amazonMusicUrl } from "@/lib/trackLinks";
+import { getRealSpotifyId, getAppleMusicId, extractYouTubeVideoId, tidalTrackUrl, amazonMusicUrl, deezerUrl } from "@/lib/trackLinks";
 import { songShareUrl, APP_URL } from "@/lib/shareLinks";
 import { resolveTrackLinks } from "@/lib/resolveLinks";
 import Starfield from "@/components/Starfield";
@@ -21,6 +21,7 @@ interface TrackRow {
   spotify_link_id: string | null;
   tidal_track_id: string | null;
   amazon_music_id: string | null;
+  deezer_track_id?: string | null;
   youtube_video_id: string | null;
   isrc: string | null;
   short_id: string | null;
@@ -77,7 +78,7 @@ const SongShare = () => {
   // the exact song. Buttons show a search link until the answer arrives.
   useEffect(() => {
     if (!track?.id) return;
-    const needsSpotify = /^(tidal_|apple:|yt:|share:)/.test(track.spotify_track_id || "") && !track.spotify_link_id;
+    const needsSpotify = /^(tidal_|apple:|yt:|share:|deezer:)/.test(track.spotify_track_id || "") && !track.spotify_link_id;
     const needsApple = !track.apple_music_id;
     const needsTidal = !track.tidal_track_id;
     if (!needsSpotify && !needsApple && !needsTidal) return;
@@ -128,7 +129,7 @@ const SongShare = () => {
 
       const trackPromise = supabase
         .from("tracks")
-        .select("id, title, artist, album, album_art_url, spotify_track_id, apple_music_id, spotify_link_id, tidal_track_id, amazon_music_id, youtube_video_id, isrc, short_id")
+        .select("id, title, artist, album, album_art_url, spotify_track_id, apple_music_id, spotify_link_id, tidal_track_id, deezer_track_id, amazon_music_id, youtube_video_id, isrc, short_id")
         .eq("id", trackId)
         .maybeSingle();
 
@@ -392,6 +393,18 @@ const SongShare = () => {
             >
               <span style={{ fontSize: 15, fontWeight: 700, lineHeight: 1, flexShrink: 0 }}>a</span>
               {track.amazon_music_id ? "Listen on Amazon Music" : "Search on Amazon Music"}
+            </a>
+
+            <a
+              href={deezerUrl(track.deezer_track_id, q, track.spotify_track_id || undefined, track.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={btnStyleGlass()}
+            >
+              <svg viewBox="0 0 24 24" style={{ width: 18, height: 18, fill: "currentColor", flexShrink: 0 }}>
+                <path d="M2 15h4v3H2zm5 0h4v3H7zm5 0h4v3h-4zm5 0h4v3h-4zm0-4h4v3h-4zm-5 0h4v3h-4zm5-4h4v3h-4zm0-4h4v3h-4zM7 11h4v3H7z" />
+              </svg>
+              Listen on Deezer
             </a>
           </div>
 

@@ -45,7 +45,7 @@ const Landing = () => {
   const [stepAvatar, setStepAvatar] = useState("");
   const [stepUploading, setStepUploading] = useState(false);
   const [usernameEdited, setUsernameEdited] = useState(false);
-  const [signupPlatform, setSignupPlatform] = useState<"apple" | "tidal" | "spotify">("apple");
+  const [signupPlatform, setSignupPlatform] = useState<"apple" | "tidal" | "spotify" | "deezer">("apple");
   const photoInput = useRef<HTMLInputElement>(null);
 
   // Signed in with Apple Music earlier but never picked a username (closed the app halfway):
@@ -202,6 +202,38 @@ const Landing = () => {
     }
   };
 
+  // Deezer doesn't let new apps connect accounts: make the account here (username + PIN on the
+  // next screen), then sync a public Deezer playlist from Settings
+  const [deezerLoading, setDeezerLoading] = useState(false);
+  const connectDeezer = async () => {
+    setDeezerLoading(true);
+    try {
+      holdForSignup.current = true;
+      let userId = (await supabase.auth.getSession()).data.session?.user?.id;
+      if (!userId) {
+        const { data, error } = await supabase.auth.signInAnonymously();
+        if (error || !data.user) throw new Error("Could not create account — please try again");
+        userId = data.user.id;
+      }
+      // survives the one-time app reload on first visit, so the setup screen comes back as Deezer's
+      try {
+        sessionStorage.setItem("plai-signup", JSON.stringify({ platform: "deezer" }));
+        localStorage.setItem("plai-platform", "deezer");
+      } catch {}
+      await supabase.from("profiles").update({ preferred_platform: "deezer" } as any).eq("id", userId);
+      setSignupPlatform("deezer");
+      setAnonUserId(userId);
+      setOnboardingUsername(""); setUsernameEdited(false); setStepName("");
+      setOnboardingPin("");
+      setShowAppleOnboarding(true);
+    } catch (err: any) {
+      holdForSignup.current = false;
+      toast.error(err?.message || "couldn't start — try again");
+    } finally {
+      setDeezerLoading(false);
+    }
+  };
+
   const handleAppleOnboarding = async () => {
     const cleanUsername = onboardingUsername.toLowerCase().replace(/[^a-z0-9._-]/g, "");
     if (!cleanUsername || cleanUsername.length < 2) {
@@ -262,6 +294,13 @@ const Landing = () => {
       holdForSignup.current = false;
       toast.success("welcome to PLAI! now add your playlist");
       navigate("/settings#connected-platforms");
+      return;
+    }
+    // Deezer: straight to adding their public playlist
+    if (signupPlatform === "deezer") {
+      holdForSignup.current = false;
+      toast.success("welcome to PLAI! now add your Deezer playlist");
+      navigate("/settings#deezer");
       return;
     }
     // On iPhone in Safari, the home-screen app keeps its own sign-in: tell them to use the PIN there
@@ -554,6 +593,8 @@ const Landing = () => {
             <p className="text-center text-sm leading-relaxed text-muted-foreground">
               {signupPlatform === "tidal" ? (
                 <>Tidal connected ✓<br />now set up your PLAI profile</>
+              ) : signupPlatform === "deezer" ? (
+                <>set up your PLAI profile,<br />then add a public Deezer playlist</>
               ) : signupPlatform === "spotify" ? (
                 <>set up your PLAI profile,<br />then add a public Spotify playlist</>
               ) : (
@@ -807,6 +848,22 @@ const Landing = () => {
                 </svg>
                 continue with Tidal
               </button>
+
+              <button
+                onClick={connectDeezer}
+                disabled={deezerLoading}
+                className="flex w-full items-center justify-center gap-3 rounded-full bg-primary px-6 py-4 text-sm font-medium text-primary-foreground transition-all duration-150 hover:bg-primary/80 disabled:opacity-60"
+                style={{ touchAction: "manipulation" }}
+              >
+                {deezerLoading ? (
+                  <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />
+                ) : (
+                  <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
+                    <path d="M18.8 4.6h5.2v3h-5.2zM18.8 8.8h5.2v3h-5.2zM18.8 13h5.2v3h-5.2zM0 17.2h5.2v3H0zM6.3 17.2h5.2v3H6.3zM12.5 17.2h5.2v3h-5.2zM18.8 17.2h5.2v3h-5.2zM12.5 13h5.2v3h-5.2zM6.3 13h5.2v3H6.3zM12.5 8.8h5.2v3h-5.2z" />
+                  </svg>
+                )}
+                continue with Deezer
+              </button>
             </div>
 
             <p className="text-xs text-muted-foreground/40">Come have a good time</p>
@@ -819,7 +876,7 @@ const Landing = () => {
             </button>
             <footer className="mt-2 flex flex-col items-center gap-1.5 text-center">
               <p className="max-w-xs text-[11px] leading-relaxed text-muted-foreground/70">
-                PLAI shows you the songs your friends love on Spotify, Apple Music, Tidal and YouTube Music.
+                PLAI shows you the songs your friends love on Spotify, Apple Music, Tidal, YouTube Music and Deezer.
               </p>
               <p className="text-[10px] text-muted-foreground/60">
                 <a href="/privacy" className="hover:text-foreground">privacy</a> ·{" "}

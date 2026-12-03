@@ -1463,6 +1463,7 @@ export type Database = {
           apple_music_id: string | null
           artist: string | null
           created_at: string | null
+          deezer_track_id: string | null
           genres: string[] | null
           id: string
           isrc: string | null
@@ -1482,6 +1483,7 @@ export type Database = {
           apple_music_id?: string | null
           artist?: string | null
           created_at?: string | null
+          deezer_track_id?: string | null
           genres?: string[] | null
           id?: string
           isrc?: string | null
@@ -1501,6 +1503,7 @@ export type Database = {
           apple_music_id?: string | null
           artist?: string | null
           created_at?: string | null
+          deezer_track_id?: string | null
           genres?: string[] | null
           id?: string
           isrc?: string | null

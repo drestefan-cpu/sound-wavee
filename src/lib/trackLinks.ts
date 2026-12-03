@@ -9,13 +9,14 @@ export function extractYouTubeVideoId(spotifyTrackId?: string): string | null {
   return spotifyTrackId!.slice(3) || null;
 }
 
-export type TrackPlatform = "spotify" | "apple" | "youtube" | "tidal";
+export type TrackPlatform = "spotify" | "apple" | "youtube" | "tidal" | "deezer";
 
 export const PLATFORM_LABELS: Record<TrackPlatform, string> = {
   spotify: "Spotify",
   apple: "Apple Music",
   youtube: "YouTube Music",
   tidal: "Tidal",
+  deezer: "Deezer",
 };
 
 /** Which platform a track was synced from, based on the spotify_track_id prefix */
@@ -23,6 +24,7 @@ export function getTrackPlatform(spotifyTrackId?: string | null): TrackPlatform 
   if (spotifyTrackId?.startsWith("yt:")) return "youtube";
   if (spotifyTrackId?.startsWith("apple:")) return "apple";
   if (spotifyTrackId?.startsWith("tidal_")) return "tidal";
+  if (spotifyTrackId?.startsWith("deezer:")) return "deezer";
   return "spotify";
 }
 
@@ -32,7 +34,7 @@ export function getTrackPlatform(spotifyTrackId?: string | null): TrackPlatform 
  * like "tidal_…" — opening those in Spotify fails.
  */
 export function getRealSpotifyId(spotifyTrackId?: string, spotifyLinkId?: string | null): string | undefined {
-  if (spotifyTrackId && !/^(yt:|apple:|tidal_|share:)/.test(spotifyTrackId)) return spotifyTrackId;
+  if (spotifyTrackId && !/^(yt:|apple:|tidal_|share:|deezer:)/.test(spotifyTrackId)) return spotifyTrackId;
   return spotifyLinkId || undefined;
 }
 
@@ -44,6 +46,24 @@ export function tidalTrackUrl(tidalTrackId: string): string {
 /** Amazon Music: the exact track when its ID (ASIN) is known, otherwise an Amazon Music search */
 export function amazonMusicUrl(amazonMusicId: string | null | undefined, encodedQuery: string): string {
   return amazonMusicId ? `https://music.amazon.com/tracks/${amazonMusicId}` : `https://music.amazon.com/search/${encodedQuery}`;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Deezer: the exact song when its Deezer ID is known. Otherwise PLAI's /api/deezer finds it by the
+ * song's recording code (ISRC) on the spot and forwards there; a Deezer search is the last resort.
+ */
+export function deezerUrl(
+  deezerTrackId: string | null | undefined,
+  encodedQuery: string,
+  spotifyTrackId?: string,
+  plaiTrackId?: string,
+): string {
+  const id = deezerTrackId || (spotifyTrackId?.startsWith("deezer:") ? spotifyTrackId.slice(7) : null);
+  if (id) return `https://www.deezer.com/track/${id}`;
+  if (plaiTrackId && UUID_RE.test(plaiTrackId)) return `/api/deezer?id=${plaiTrackId}`;
+  return `https://www.deezer.com/search/${encodedQuery}`;
 }
 
 /** Apple Music catalog ID from the apple_music_id column, or from an "apple:" sentinel */
@@ -62,6 +82,9 @@ export function getTrackUrl(
   spotifyLinkId?: string | null,
   tidalTrackId?: string | null,
   amazonMusicId?: string | null,
+  /** for Deezer: the song's Deezer ID if known, and PLAI's own id for the on-the-spot lookup */
+  deezerTrackId?: string | null,
+  plaiTrackId?: string,
 ): string {
   const query = encodeURIComponent(`${title || ""} ${artist || ""}`.trim());
   const realSpotifyId = getRealSpotifyId(spotifyTrackId, spotifyLinkId);
@@ -86,6 +109,8 @@ export function getTrackUrl(
       return tidalTrackId ? tidalTrackUrl(tidalTrackId) : `https://tidal.com/search?q=${query}`;
     case "amazon_music":
       return amazonMusicUrl(amazonMusicId, query);
+    case "deezer":
+      return deezerUrl(deezerTrackId, query, spotifyTrackId, plaiTrackId);
     default:
       return realSpotifyId
         ? `https://open.spotify.com/track/${realSpotifyId}`

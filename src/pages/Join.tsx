@@ -80,7 +80,7 @@ const Join = () => {
             >
               get started →
             </button>
-            <p className="text-[11px] text-muted-foreground/70">works with Spotify, Apple Music, Tidal and YouTube Music</p>
+            <p className="text-[11px] text-muted-foreground/70">works with Spotify, Apple Music, Tidal, YouTube Music and Deezer</p>
           </>
         ) : (
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />

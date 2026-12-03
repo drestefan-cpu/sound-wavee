@@ -54,6 +54,7 @@ const PLATFORMS: { key: string; label: string }[] = [
   { key: "tidal", label: "tidal" },
   { key: "youtube_music", label: "youtube" },
   { key: "amazon_music", label: "amazon music" },
+  { key: "deezer", label: "deezer" },
 ];
 
 const detailsCache = new Map<string, SongDetails>();
@@ -304,6 +305,8 @@ const TrackDetailModal = ({
       track.spotifyLinkId,
       track.tidalTrackId,
       track.amazonMusicId,
+      track.deezerTrackId,
+      track.trackDbId || track.id,
     );
   const ytVideoId = extractYouTubeVideoId(track.spotifyTrackId);
   const preferred = PLATFORMS.find((p) => p.key === preferredPlatform) || PLATFORMS[0];

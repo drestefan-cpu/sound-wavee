@@ -143,7 +143,7 @@ serve(async (req) => {
       .maybeSingle()
     if (!track) return jsonResponse({ error: "song not found" }, 404)
 
-    const placeholder = /^(tidal_|apple:|yt:|share:)/.test(track.spotify_track_id || "")
+    const placeholder = /^(tidal_|apple:|yt:|share:|deezer:)/.test(track.spotify_track_id || "")
     const spotifyId: string | null = placeholder ? track.spotify_link_id : track.spotify_track_id
     const appleFromPlaceholder = track.spotify_track_id?.startsWith("apple:") ? track.spotify_track_id.slice(6) : null
     let isrc: string | null = track.isrc
