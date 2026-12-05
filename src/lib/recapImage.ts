@@ -1123,15 +1123,29 @@ async function cutoutBody(ctx: CanvasRenderingContext2D, r: RecapImageInput, img
     lines = [name.slice(0, mid), name.slice(mid + 1)];
     size = Math.min(...lines.map((ln) => fitFont(ctx, ln, (s2) => `400 ${s2}px ${TALL}`, 340, gw, 90)));
   }
-  const cap = size * 0.86; // Anton's cap height
+  // letters stretched taller (poster-style), so they hold more of the photo
+  const K = 1.32;
+  const cap = size * 0.86 * K; // Anton's cap height, stretched
+  const gapL = 22;
   const top = y + 30;
+  const baseOf = (k: number) => top + cap + k * (cap + gapL);
+  const drawName = (c: CanvasRenderingContext2D, mode: "fill" | "stroke") => {
+    c.textAlign = "center";
+    c.textBaseline = "alphabetic";
+    c.font = `400 ${size}px ${TALL}`;
+    lines.forEach((ln, k) => {
+      c.save();
+      c.translate(W / 2, baseOf(k));
+      c.scale(1, K);
+      if (mode === "fill") c.fillText(ln, 0, 0);
+      else c.strokeText(ln, 0, 0);
+      c.restore();
+    });
+  };
   const [layer, l] = newLayer();
   l.fillStyle = "#fff";
-  l.textAlign = "center";
-  l.textBaseline = "alphabetic";
-  l.font = `400 ${size}px ${TALL}`;
-  lines.forEach((ln, k) => l.fillText(ln, W / 2, top + cap + k * (cap + 22)));
-  const bottom = top + cap * lines.length + 22 * (lines.length - 1);
+  drawName(l, "fill");
+  const bottom = baseOf(lines.length - 1);
   // pink, lifted off the page
   const [pinkLayer, pl] = newLayer();
   pl.drawImage(layer, 0, 0);
@@ -1144,21 +1158,48 @@ async function cutoutBody(ctx: CanvasRenderingContext2D, r: RecapImageInput, img
   ctx.shadowOffsetY = 18;
   ctx.drawImage(pinkLayer, 12, 12);
   ctx.restore();
+  // the photo inside the letters: the whole picture fitted to the letters' height, its sides
+  // extended with a soft, blurred copy of itself so nothing is empty
   l.globalCompositeOperation = "source-in";
-  if (img) cover(l, img, 0, top - 20, W, bottom - top + 60, 0.22);
-  else {
+  const bh = bottom - top + 40;
+  const by = top - 20;
+  if (img) {
+    l.save();
+    l.filter = "blur(22px) saturate(1.3)";
+    cover(l, img, -40, by - 40, W + 80, bh + 80, 0.25);
+    l.restore();
+    // tone the blurred sides pink so they read as part of the design, not a grey gap
+    l.globalCompositeOperation = "source-atop";
+    l.fillStyle = "rgba(255,45,120,0.28)";
+    l.fillRect(0, by, W, bh);
+    const ih = bh;
+    const iw = (img.naturalWidth / img.naturalHeight) * ih;
+    const fit = document.createElement("canvas");
+    fit.width = Math.round(iw);
+    fit.height = Math.round(ih);
+    const fc = fit.getContext("2d")!;
+    fc.drawImage(img, 0, 0, iw, ih);
+    // feather its left and right edges into the blurred copy
+    fc.globalCompositeOperation = "destination-in";
+    const fade = fc.createLinearGradient(0, 0, iw, 0);
+    fade.addColorStop(0, "rgba(0,0,0,0)");
+    fade.addColorStop(0.12, "rgba(0,0,0,1)");
+    fade.addColorStop(0.88, "rgba(0,0,0,1)");
+    fade.addColorStop(1, "rgba(0,0,0,0)");
+    fc.fillStyle = fade;
+    fc.fillRect(0, 0, iw, ih);
+    l.globalCompositeOperation = "source-atop"; // on top of the blurred copy, still only inside the letters
+    l.drawImage(fit, W / 2 - iw / 2, by);
+  } else {
     l.fillStyle = C.cream;
     l.fillRect(0, 0, W, H);
   }
-  // cut edge: a thin light line around each letter
   ctx.drawImage(layer, 0, 0);
+  // cut edge: a thin light line around each letter
   const [edgeLayer, el] = newLayer();
   el.strokeStyle = "rgba(244,239,231,0.85)";
   el.lineWidth = 3;
-  el.textAlign = "center";
-  el.textBaseline = "alphabetic";
-  el.font = `400 ${size}px ${TALL}`;
-  lines.forEach((ln, k) => el.strokeText(ln, W / 2, top + cap + k * (cap + 22)));
+  drawName(el, "stroke");
   ctx.drawImage(edgeLayer, 0, 0);
 
   // why, in one quiet line
