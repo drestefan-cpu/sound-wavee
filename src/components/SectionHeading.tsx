@@ -1,6 +1,6 @@
 /**
  * Section headings (Discover): the app's text face, semibold and slightly tightened, lowercase like
- * the rest of PLAI's voice. "PLAI" keeps the logo's pink AI.
+ * the rest of PLAI's voice. "PLAI" keeps the logo's pink A.
  */
 const SectionHeading = ({ children, className = "" }: { children: string; className?: string }) => {
   const parts = children.split("PLAI");
@@ -11,7 +11,7 @@ const SectionHeading = ({ children, className = "" }: { children: string; classN
           {p}
           {i < parts.length - 1 && (
             <>
-              PL<span className="text-primary">AI</span>
+              PL<span className="text-primary">A</span>I
             </>
           )}
         </span>

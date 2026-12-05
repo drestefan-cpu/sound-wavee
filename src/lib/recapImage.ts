@@ -1,4 +1,4 @@
-import { C, DISPLAY, H, SANS, W, avatar, clip, loadImage, stars } from "@/lib/tasteMatchImage";
+import { C, DISPLAY, H, SANS, W, avatar, clip, drawLogo, loadImage, stars } from "@/lib/tasteMatchImage";
 
 /**
  * Shareable "my week in PLAI" pictures (1080×1920, story-sized), in four styles:
@@ -22,12 +22,16 @@ export interface RecapImageInput {
   avatarUrl?: string | null;
   range: string; // "Nov 21 – Nov 27"
   stats: { n: number; label: string; extra?: string }[];
-  /** the featured artist: their top artist, or (when no artist had 2+ songs) one that's new to them */
-  topArtist?: { name: string; photoUrl?: string | null; isNew?: boolean } | null;
+  /**
+   * the featured artist: "top" = their most-liked artist (2+ songs); "picked" = the one they chose to
+   * feature; "week" = one of the week's artists (no artist stood out). `count` = songs liked this week.
+   */
+  topArtist?: { name: string; photoUrl?: string | null; kind?: "top" | "picked" | "week"; count?: number } | null;
   topGenre?: string | null;
   newArtists?: number | null;
-  /** names of the artists new to them this week, newest first */
-  newArtistNames?: string[];
+  /** the week's artists (main artist of each song), most songs first, and how many in all */
+  artists?: { name: string; n: number }[];
+  artistCount?: number;
   /** the songs they liked this week, newest first, and how many in all */
   songs?: { title: string; artist: string }[];
   songCount?: number;
@@ -97,7 +101,6 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
 function tags(ctx: CanvasRenderingContext2D, r: RecapImageInput, y: number, center = false) {
   const items: [string, boolean][] = [];
   if (r.topGenre) items.push([r.topGenre.toLowerCase(), true]);
-  if (r.newArtists && r.newArtists > 0 && !r.newArtistNames?.length) items.push([`${r.newArtists} new ${r.newArtists === 1 ? "artist" : "artists"}`, false]);
   if (!items.length) return y;
   ctx.font = `500 30px ${SANS}`;
   const widths = items.map(([t]) => ctx.measureText(t).width + 52);
@@ -190,18 +193,53 @@ function pillGroup(
   return yy - GAP;
 }
 
-/** the new-artists and songs pill groups. Returns the y below them. */
-function namePills(ctx: CanvasRenderingContext2D, r: RecapImageInput, y: number, opts: { center?: boolean; songs?: boolean; rows?: number; light?: boolean } = {}) {
-  const names = r.newArtistNames || [];
-  if (names.length) {
-    y = pillGroup(ctx, names.length === 1 ? "new artist for me" : "new artists for me", names, r.newArtists || names.length, y, { center: opts.center, maxRows: opts.rows, light: opts.light }) + 36;
+/** has the week's names (artists / songs) to show as pills */
+const hasNames = (r: RecapImageInput) => !!(r.artists?.length || r.songs?.length);
+
+/** the artists and songs pill groups (the featured artist is left out). Returns the y below them. */
+function namePills(ctx: CanvasRenderingContext2D, r: RecapImageInput, y: number, opts: { center?: boolean; songs?: boolean; rows?: number; light?: boolean; count?: boolean } = {}) {
+  const featured = r.topArtist?.name.toLowerCase();
+  const others = (r.artists || []).filter((a) => a.name.toLowerCase() !== featured).map((a) => a.name);
+  const otherTotal = Math.max(others.length, (r.artistCount || 0) - (featured ? 1 : 0));
+  const g = { center: opts.center, maxRows: opts.rows, light: opts.light };
+  if (others.length) {
+    y = pillGroup(ctx, featured ? "also this week" : "artists this week", others, otherTotal, y, g) + 36;
   }
-  const songs = (r.songs || []).map((s) => shortTitle(s.title));
+  const songs = (r.songs || []).map((t) => shortTitle(t.title));
   if (opts.songs !== false && songs.length) {
-    y = pillGroup(ctx, "songs i liked", songs, r.songCount || songs.length, y, { center: opts.center, maxRows: opts.rows, light: opts.light }) + 36;
+    const n = r.songCount || songs.length;
+    y = pillGroup(ctx, opts.count === false ? "songs i liked" : `${n} ${n === 1 ? "song" : "songs"} i liked`, songs, n, y, g) + 36;
   }
   return y;
 }
+
+/** the other numbers (reactions, saves, sent to me) as one quiet line; the songs count is in its heading. */
+function statLine(ctx: CanvasRenderingContext2D, r: RecapImageInput, y: number, center = false, color: string = C.muted) {
+  const rest = r.stats.filter((st) => st.n > 0 && !/songs? liked/.test(st.label));
+  if (!rest.length) return y;
+  const text = rest.map((st) => `${st.n}${st.extra ? ` ${st.extra}` : ""} ${st.label}`).join("   ·   ");
+  ctx.font = `400 30px ${SANS}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = center ? "center" : "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(clip(ctx, text, W - PAD * 2), center ? W / 2 : PAD, y + 30);
+  return y + 50;
+}
+
+/** a quiet line under the featured artist's name: why they're featured */
+function artistNote(ctx: CanvasRenderingContext2D, a: NonNullable<RecapImageInput["topArtist"]>, y: number, center = false) {
+  if (!a.count) return y;
+  ctx.font = `400 32px ${SANS}`;
+  ctx.fillStyle = C.muted;
+  ctx.textAlign = center ? "center" : "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(`${a.count} ${a.count === 1 ? "song" : "songs"} liked this week`, center ? W / 2 : PAD, y + 34);
+  return y + 50;
+}
+
+const artistLabel = (a: RecapImageInput["topArtist"]) =>
+  !a ? "my week in PLAI" : a.kind === "top" ? "my top artist this week" : "artist of my week";
+const songLabel = (r: RecapImageInput) => (r.song?.isPick ? "my song of the week" : "my latest like");
 
 function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
   ctx.beginPath();
@@ -256,35 +294,6 @@ function statsPanel(ctx: CanvasRenderingContext2D, all: RecapImageInput["stats"]
   return y + ph;
 }
 
-/** the week's numbers in one compact row (up to 4). Returns the y below it. */
-function statsStrip(ctx: CanvasRenderingContext2D, all: RecapImageInput["stats"], y: number) {
-  const stats = all.filter((s) => s.n > 0).slice(0, 4);
-  if (!stats.length) return y;
-  const ph = 176;
-  panel(ctx, PAD, y, W - PAD * 2, ph);
-  const cellW = (W - PAD * 2) / stats.length;
-  stats.forEach((s, i) => {
-    const cx = PAD + i * cellW + cellW / 2;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = C.cream;
-    ctx.font = `500 72px ${SANS}`;
-    ctx.fillText(`${s.n}${s.extra ? ` ${s.extra}` : ""}`, cx, y + 98);
-    ctx.fillStyle = C.muted;
-    ctx.font = `400 26px ${SANS}`;
-    ctx.fillText(clip(ctx, s.label, cellW - 24), cx, y + 140);
-    if (i > 0) {
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(PAD + i * cellW, y + 36);
-      ctx.lineTo(PAD + i * cellW, y + ph - 36);
-      ctx.stroke();
-    }
-  });
-  return y + ph;
-}
-
 /** a card: square image, small pink label, title, subtitle. Returns the y below it. */
 function card(ctx: CanvasRenderingContext2D, y: number, h: number, img: HTMLImageElement | null, round: boolean, lab: string, title: string, sub?: string) {
   panel(ctx, PAD, y, W - PAD * 2, h);
@@ -318,22 +327,8 @@ function card(ctx: CanvasRenderingContext2D, y: number, h: number, img: HTMLImag
 }
 
 function logo(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, cream: string, align: "left" | "center" = "left") {
-  ctx.textBaseline = "alphabetic";
-  ctx.font = `900 ${size}px ${DISPLAY}`;
-  const pl = ctx.measureText("PL").width;
-  const ai = ctx.measureText("AI").width;
-  const sx = align === "center" ? x - (pl + ai) / 2 : x;
-  ctx.textAlign = "left";
-  ctx.fillStyle = cream;
-  ctx.fillText("PL", sx, y);
-  ctx.save();
-  if (cream === C.cream) {
-    ctx.shadowColor = "rgba(255,45,120,0.75)";
-    ctx.shadowBlur = 24;
-  }
-  ctx.fillStyle = cream === C.cream ? C.pink : L.accent;
-  ctx.fillText("AI", sx + pl, y);
-  ctx.restore();
+  const dark = cream === C.cream;
+  drawLogo(ctx, x, y, size, { letters: cream, accent: dark ? C.pink : L.accent, glow: dark, align });
 }
 
 function topBar(ctx: CanvasRenderingContext2D, range: string) {
@@ -415,27 +410,21 @@ async function drawArtist(ctx: CanvasRenderingContext2D, r: RecapImageInput, i: 
     photoHero(ctx, i.photo, 1100);
   } else nightSky(ctx, 520);
   topBar(ctx, r.range);
-  const hasNames = !!(r.newArtistNames?.length || r.songs?.length);
-  let y = hasNames ? 700 : 790;
-  label(
-    ctx,
-    !r.topArtist ? "my week in PLAI" : r.topArtist.isNew ? "new on my radar" : "my top artist this week",
-    PAD,
-    y,
-    C.pink,
-  );
-  y = headline(ctx, r.topArtist?.name || `@${r.username}`, y + 24, 132) + 40;
+  const names = hasNames(r);
+  let y = names ? 690 : 790;
+  label(ctx, artistLabel(r.topArtist), PAD, y, C.pink);
+  y = headline(ctx, r.topArtist?.name || `@${r.username}`, y + 24, 132) + 8;
+  if (r.topArtist) y = artistNote(ctx, r.topArtist, y);
+  y += 34;
   const t = tags(ctx, r, y);
   y = t === y ? y : t + 40;
-  if (hasNames) {
-    // the featured artist is already the headline: leave them out of the pills
-    const others = { ...r, newArtistNames: (r.newArtistNames || []).filter((n) => n !== r.topArtist?.name) };
-    if (others.newArtists && r.topArtist?.isNew) others.newArtists = Math.max(0, others.newArtists - 1);
-    y = namePills(ctx, others, y, { rows: 2 }) + 4;
-    if (y < 1560) statsStrip(ctx, r.stats, y);
+  if (names) {
+    y = namePills(ctx, r, y, { rows: 2 });
+    y = statLine(ctx, r, y);
+    if (r.song && y < 1540) card(ctx, y + 8, 160, i.art, false, songLabel(r), r.song.title, r.song.artist);
   } else {
     y = statsPanel(ctx, r.stats, y) + 28;
-    if (r.song && y < 1560) card(ctx, y, 188, i.art, false, r.song.isPick ? "my song of the week" : "from my week", r.song.title, r.song.artist);
+    if (r.song && y < 1560) card(ctx, y, 188, i.art, false, songLabel(r), r.song.title, r.song.artist);
   }
   await footer(ctx, r);
 }
@@ -477,7 +466,7 @@ async function drawSong(ctx: CanvasRenderingContext2D, r: RecapImageInput, i: Im
   if (i.art) ctx.drawImage(i.art, ax, ay, a, a);
   ctx.restore();
   let y = ay + a + 90;
-  label(ctx, r.song?.isPick ? "my song of the week" : "from my week", W / 2, y, C.pink, "center");
+  label(ctx, songLabel(r), W / 2, y, C.pink, "center");
   y = headline(ctx, r.song ? shortTitle(r.song.title) : "my week in PLAI", y + 22, 96, true);
   if (r.song) {
     ctx.fillStyle = C.muted;
@@ -487,9 +476,10 @@ async function drawSong(ctx: CanvasRenderingContext2D, r: RecapImageInput, i: Im
     y += 56;
   }
   y = tags(ctx, r, y + 40, true) + 44;
-  if (r.newArtistNames?.length) {
-    y = namePills(ctx, r, y, { center: true, songs: false, rows: 2 }) + 4;
-    if (y < 1580) statsStrip(ctx, r.stats, y);
+  if (hasNames(r)) {
+    const others = { ...r, topArtist: { name: r.song?.artist.split(",")[0] || "" } };
+    y = namePills(ctx, others, y, { center: true, rows: 2 });
+    statLine(ctx, r, y, true);
   } else {
     statsPanel(ctx, r.stats, y);
   }
@@ -532,14 +522,16 @@ async function drawYou(ctx: CanvasRenderingContext2D, r: RecapImageInput, i: Img
   y = headline(ctx, `@${r.username}`, y + 22, 92, true) + 40;
   const tg = tags(ctx, r, y, true);
   y = tg === y ? y : tg + 40;
-  if (r.newArtistNames?.length || r.songs?.length) {
-    y = namePills(ctx, r, y, { center: true, rows: 2 }) + 4;
-    if (y < 1580) y = statsStrip(ctx, r.stats, y) + 22;
+  if (hasNames(r)) {
+    // here the featured artist gets a card, so the pills list everyone else
+    if (r.topArtist && y < 1600) y = card(ctx, y, 140, i.photo, true, artistLabel(r.topArtist), r.topArtist.name, r.topArtist.count ? `${r.topArtist.count} ${r.topArtist.count === 1 ? "song" : "songs"} liked this week` : undefined) + 40;
+    y = namePills(ctx, r, y, { center: true, rows: 2 });
+    y = statLine(ctx, r, y, true);
   } else {
     y = statsPanel(ctx, r.stats, y, 156) + 22;
+    if (r.topArtist && y < 1600) y = card(ctx, y, 140, i.photo, true, artistLabel(r.topArtist), r.topArtist.name) + 16;
+    if (r.song && y < 1600) card(ctx, y, 140, i.art, false, songLabel(r), `${shortTitle(r.song.title)} · ${r.song.artist}`);
   }
-  if (r.topArtist && !r.topArtist.isNew && y < 1600) y = card(ctx, y, 140, i.photo, true, "my top artist", r.topArtist.name) + 16;
-  if (r.song && y < 1600) card(ctx, y, 140, i.art, false, r.song.isPick ? "my song of the week" : "from my week", `${shortTitle(r.song.title)} · ${r.song.artist}`);
   await footer(ctx, r, "address");
 }
 
@@ -590,14 +582,14 @@ async function drawMinimal(ctx: CanvasRenderingContext2D, r: RecapImageInput) {
   }
   // the details
   const details: [string, string][] = [];
-  if (r.topArtist && !r.topArtist.isNew) details.push(["top artist", r.topArtist.name]);
+  if (r.topArtist) details.push([artistLabel(r.topArtist).replace(/^my /, ""), r.topArtist.name]);
   if (r.topGenre) details.push(["top genre", r.topGenre]);
-  if (r.newArtists && !r.newArtistNames?.length) details.push(["new artists", String(r.newArtists)]);
-  if (r.song) details.push([r.song.isPick ? "song of the week" : "from my week", `${shortTitle(r.song.title)} · ${r.song.artist}`]);
+  if (r.song) details.push([songLabel(r).replace(/^my /, ""), `${shortTitle(r.song.title)} · ${r.song.artist}`]);
   y += 56;
   // new artists (and songs, if there's room) as pills
-  if (r.newArtistNames?.length || r.songs?.length) {
-    y = namePills(ctx, r, y, { light: true, rows: 1 }) + 34;
+  if (hasNames(r)) {
+    // all the week's artists here; the featured one is named again just below
+    y = namePills(ctx, { ...r, topArtist: null }, y, { light: true, rows: 1, count: false }) + 34;
   }
   y += 14;
   for (const [k, v] of details) {

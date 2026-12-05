@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Share, X } from "lucide-react";
@@ -64,6 +64,9 @@ type RecapExtras = {
   top_genre?: string;
   new_artists?: number;
   new_artist_names?: string[];
+  /** the week's artists, most songs first */
+  artists?: { name: string; n: number }[];
+  artist_count?: number;
   songs?: { title: string; artist: string; art: string | null }[];
   song_count?: number;
 };
@@ -91,7 +94,10 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
   const navigate = useNavigate();
   const { panelRef, handlers, sheetStyle, backdropStyle, close } = useSheetDrag(onClose);
   // the share picture: one per style, built when first chosen
-  const [input, setInput] = useState<RecapImageInput | null>(null);
+  // everything for the picture except the featured artist, which you can choose
+  const [base, setBase] = useState<Omit<RecapImageInput, "topArtist"> | null>(null);
+  const [featured, setFeatured] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<Record<string, string | null>>({});
   const [template, setTemplate] = useState<RecapTemplate>(() => {
     try {
       return (localStorage.getItem("plai-recap-style") as RecapTemplate) || "artist";
@@ -99,13 +105,18 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
       return "artist";
     }
   });
-  const [pictures, setPictures] = useState<Partial<Record<RecapTemplate, { blob: Blob; url: string }>>>({});
-  const picture = pictures[template] ? { ...pictures[template]!, username: input?.username || "me" } : null;
+  // pictures by style + featured artist, built when first chosen
+  const [pictures, setPictures] = useState<Record<string, { blob: Blob; url: string }>>({});
+  const pictureKey = `${template}|${featured || ""}`;
+  const picture = pictures[pictureKey] ? { ...pictures[pictureKey], username: base?.username || "me" } : null;
   const [pictureFailed, setPictureFailed] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [extras, setExtras] = useState<RecapExtras>({});
-  const [artistPhoto, setArtistPhoto] = useState<string | null>(null);
+  const artistPhoto = featured ? photos[featured] ?? null : null;
+  const weekArtists = extras.artists || [];
+  const topArtist = weekArtists[0]?.n >= 2 ? weekArtists[0] : null; // most-liked, needs 2+ songs
+  const featuredInfo = weekArtists.find((a) => a.name === featured);
   const d = recap.data;
   const stats = recapStats(d);
 
@@ -123,18 +134,16 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
         const ex: RecapExtras = await (supabase as any)
           .rpc("my_recap_extras", { p_end: recap.created_at })
           .then((r: any) => r.data || {}, () => ({}));
-        // no artist had 2+ songs: feature the newest artist that's new to you instead
-        const featured = d.top_artist || ex.new_artist_names?.[0] || null;
-        const [artist, me] = await Promise.all([
-          featured
-            ? supabase.functions.invoke("artist-details", { body: { artist: featured } }).then((r) => r.data, () => null)
-            : Promise.resolve(null),
-          supabase.from("profiles").select("username, avatar_url, pick_track_id, pick_set_at").eq("id", user.id).maybeSingle(),
-        ]);
+        // featured artist: the one you chose for this recap, else your most-liked (or latest) artist
+        let chosen: string | null = null;
+        try {
+          chosen = localStorage.getItem(`plai-recap-artist-${recap.id}`);
+        } catch {}
+        const names = (ex.artists || []).map((a) => a.name);
+        setFeatured(chosen && names.includes(chosen) ? chosen : names[0] || d.top_artist || null);
+        const me = await supabase.from("profiles").select("username, avatar_url, pick_track_id, pick_set_at").eq("id", user.id).maybeSingle();
         if (cancelled) return;
         setExtras(ex);
-        const photo = (artist as { photos?: { url: string }[] } | null)?.photos?.[0]?.url || null;
-        setArtistPhoto(photo);
         const m = me.data as unknown as { username: string; avatar_url: string | null; pick_track_id: string | null; pick_set_at: string | null } | null;
         // the song: your song of the week, otherwise the last song you liked that week
         let song: RecapImageInput["song"] = null;
@@ -157,16 +166,15 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           if (t) song = { title: t.title, artist: t.artist, artUrl: t.album_art_url, isPick: false };
         }
         if (cancelled) return;
-        setInput({
+        setBase({
           username: m?.username || "me",
           avatarUrl: m?.avatar_url,
           range: recapRange(recap),
           // (the picture is seen by other people: "saved from you" → "saved from me")
           stats: stats.map((st) => ({ ...st, label: st.label.replace(/\byou\b/, "me") })),
-          topArtist: featured ? { name: featured, photoUrl: photo, isNew: !d.top_artist } : null,
           topGenre: ex.top_genre || null,
-          newArtists: ex.new_artists || null,
-          newArtistNames: ex.new_artist_names || [],
+          artists: ex.artists || [],
+          artistCount: ex.artist_count || 0,
           songs: (ex.songs || []).map((t) => ({ title: t.title, artist: t.artist })),
           songCount: ex.song_count || 0,
           song,
@@ -181,20 +189,47 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, recap.id]);
 
-  // build the chosen style's picture (once)
+  // the featured artist's photo (once per artist)
   useEffect(() => {
-    if (!input || pictures[template]) return;
+    if (!featured || featured in photos) return;
+    supabase.functions
+      .invoke("artist-details", { body: { artist: featured } })
+      .then(
+        (r) => (r.data as { photos?: { url: string }[] } | null)?.photos?.[0]?.url || null,
+        () => null,
+      )
+      .then((url) => setPhotos((p) => ({ ...p, [featured]: url })));
+  }, [featured, photos]);
+
+  const input = useMemo<RecapImageInput | null>(() => {
+    if (!base) return null;
+    if (!featured) return { ...base, topArtist: null };
+    const n = weekArtists.find((a) => a.name === featured)?.n;
+    const kind = topArtist?.name === featured ? "top" : featured === weekArtists[0]?.name ? "week" : "picked";
+    return { ...base, topArtist: { name: featured, photoUrl: photos[featured] ?? null, kind, count: n } };
+  }, [base, featured, photos, weekArtists, topArtist]);
+
+  // build the chosen style's picture (once per style + artist), after the artist's photo is in
+  useEffect(() => {
+    if (!input || pictures[pictureKey]) return;
+    if (featured && !(featured in photos)) return;
     let cancelled = false;
     makeRecapImage(input, template)
       .then((blob) => {
         if (cancelled) return;
-        setPictures((p) => ({ ...p, [template]: { blob, url: URL.createObjectURL(blob) } }));
+        setPictures((p) => ({ ...p, [pictureKey]: { blob, url: URL.createObjectURL(blob) } }));
       })
       .catch(() => !cancelled && setPictureFailed(true));
     return () => {
       cancelled = true;
     };
-  }, [input, template, pictures]);
+  }, [input, template, pictures, pictureKey, featured, photos]);
+  const chooseArtist = (name: string) => {
+    setFeatured(name);
+    try {
+      localStorage.setItem(`plai-recap-artist-${recap.id}`, name);
+    } catch {}
+  };
   useEffect(() => () => Object.values(pictures).forEach((p) => p && URL.revokeObjectURL(p.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const chooseTemplate = (t: RecapTemplate) => {
     setTemplate(t);
@@ -220,30 +255,31 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
   };
 
   const rows: { label: string; value: React.ReactNode; onClick?: () => void; image?: string | null }[] = [];
-  if (d.top_artist) {
+  if (topArtist) {
     rows.push({
       label: "your top artist",
       value: (
         <>
-          {d.top_artist}
-          {d.top_artist_count ? <span className="text-muted-foreground"> · {d.top_artist_count} songs liked</span> : null}
+          {topArtist.name}
+          <span className="text-muted-foreground"> · {topArtist.n} songs liked</span>
         </>
       ),
-      image: artistPhoto,
-      onClick: () => go(`/artist/${encodeURIComponent(d.top_artist!)}`),
+      image: featured === topArtist.name ? artistPhoto : photos[topArtist.name] ?? null,
+      onClick: () => go(`/artist/${encodeURIComponent(topArtist.name)}`),
     });
   }
   if (extras.top_genre) {
     rows.push({ label: "your top genre", value: extras.top_genre });
   }
-  if (extras.new_artists) {
+  if (weekArtists.length > (topArtist ? 1 : 0)) {
+    const list = weekArtists.filter((a) => a.name !== topArtist?.name).map((a) => a.name);
+    const total = Math.max(list.length, (extras.artist_count || 0) - (topArtist ? 1 : 0));
     rows.push({
-      label: "new to you",
+      label: topArtist ? "also this week" : "artists this week",
       value: (
         <>
-          {extras.new_artists} {extras.new_artists === 1 ? "artist" : "artists"}
-          <span className="text-muted-foreground"> you liked for the first time</span>
-          {extras.new_artist_names?.length ? <Pills names={extras.new_artist_names} total={extras.new_artists} /> : null}
+          {total} {total === 1 ? "artist" : "artists"}
+          <Pills names={list} total={total} />
         </>
       ),
     });
@@ -401,6 +437,38 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
               </button>
             ))}
           </div>
+          {weekArtists.length > 1 && template !== "minimal" && (
+            <div className="mt-4">
+              <p className="mb-2 text-center text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+                featured artist
+              </p>
+              <div className="-mx-5 overflow-x-auto px-5 no-scrollbar">
+                <div className="mx-auto flex w-max gap-1.5" role="radiogroup" aria-label="featured artist">
+                  {weekArtists.slice(0, 12).map((a) => (
+                    <button
+                      key={a.name}
+                      role="radio"
+                      aria-checked={featured === a.name}
+                      onClick={() => chooseArtist(a.name)}
+                      className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                        featured === a.name ? "bg-primary text-primary-foreground" : "border border-border text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {a.name}
+                      {a.n > 1 && <span className={featured === a.name ? "opacity-80" : "text-muted-foreground/70"}>{a.n}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="mt-2 text-center text-[10px] text-muted-foreground">
+                {featuredInfo && topArtist?.name === featured
+                  ? `your most-liked artist this week · ${featuredInfo.n} songs`
+                  : topArtist
+                    ? `your most-liked is ${topArtist.name} (${topArtist.n} songs)`
+                    : "no one artist stood out this week, so pick who leads your picture"}
+              </p>
+            </div>
+          )}
           <button
             onClick={share}
             disabled={!picture}

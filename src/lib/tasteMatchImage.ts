@@ -55,6 +55,40 @@ export function stars(ctx: CanvasRenderingContext2D) {
   ctx.globalAlpha = 1;
 }
 
+/**
+ * The PLAI wordmark: P, L and I in the letter colour, only the A pink (as in the app's logo).
+ * `x` is the left edge, or the centre when align is "center".
+ */
+export function drawLogo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  opts: { letters?: string; accent?: string; glow?: boolean; align?: "left" | "center" } = {},
+) {
+  const letters = opts.letters ?? C.cream;
+  const accent = opts.accent ?? C.pink;
+  const glow = opts.glow ?? true;
+  ctx.save();
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  ctx.font = `900 ${size}px ${DISPLAY}`;
+  const wPL = ctx.measureText("PL").width;
+  const wA = ctx.measureText("A").width;
+  const wAll = ctx.measureText("PLAI").width;
+  const sx = opts.align === "center" ? x - wAll / 2 : x;
+  ctx.fillStyle = letters;
+  ctx.fillText("PL", sx, y);
+  ctx.fillText("I", sx + wAll - ctx.measureText("I").width, y);
+  if (glow) {
+    ctx.shadowColor = "rgba(255,45,120,0.7)";
+    ctx.shadowBlur = size * 0.4;
+  }
+  ctx.fillStyle = accent;
+  ctx.fillText("A", sx + wPL + (wAll - wPL - wA - ctx.measureText("I").width) / 2, y);
+  ctx.restore();
+}
+
 export async function avatar(ctx: CanvasRenderingContext2D, person: MatchPerson, cx: number, cy: number, r: number) {
   // ring of background colour so overlapping photos read as two
   ctx.fillStyle = C.bg;
@@ -239,20 +273,7 @@ export async function makeTasteMatchImage(opts: {
   ctx.fillRect(0, 0, W, H);
 
   // PLAI logo
-  ctx.textBaseline = "alphabetic";
-  ctx.font = `900 84px ${DISPLAY}`;
-  const pl = ctx.measureText("PL").width;
-  const ai = ctx.measureText("AI").width;
-  const logoX = (W - pl - ai) / 2;
-  ctx.textAlign = "left";
-  ctx.fillStyle = C.cream;
-  ctx.fillText("PL", logoX, 190);
-  ctx.save();
-  ctx.shadowColor = "rgba(255,45,120,0.7)";
-  ctx.shadowBlur = 32;
-  ctx.fillStyle = C.pink;
-  ctx.fillText("AI", logoX + pl, 190);
-  ctx.restore();
+  drawLogo(ctx, W / 2, 190, 84, { align: "center" });
 
   ctx.textAlign = "center";
   ctx.fillStyle = C.pink;
