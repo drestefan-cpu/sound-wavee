@@ -6,16 +6,28 @@ import { C, DISPLAY, H, SANS, W, avatar, clip, drawLogo, loadImage, stars } from
  *  song    — the song of the week's cover, large, with its title as the headline
  *  you     — the person's own photo in a glowing ring, their name as the headline
  *  minimal — no photos: a light, typographic page
+ *  collage — the week's artists as instant prints taped down on a dark table
+ *  grid    — a record's back sleeve: a grid of the week's covers over a numbered track list
+ *  cutout  — giant "MY WEEK" letters cut out of the featured artist's photo; the other artists as
+ *            ransom-note scraps
+ *  tee     — a vintage band-tee print: arched lettering, a halftone portrait in a ring, a ribbon,
+ *            the week's artists as a "lineup", worn ink
  * Only the person's own week (friends aren't named, since this gets posted publicly).
  */
 
-export type RecapTemplate = "artist" | "song" | "you" | "minimal";
+export type RecapTemplate = "artist" | "collage" | "grid" | "cutout" | "tee" | "song" | "you" | "minimal";
 export const RECAP_TEMPLATES: { key: RecapTemplate; label: string }[] = [
   { key: "artist", label: "artist" },
+  { key: "collage", label: "collage" },
+  { key: "grid", label: "grid" },
+  { key: "cutout", label: "cutout" },
+  { key: "tee", label: "tee" },
   { key: "song", label: "song" },
   { key: "you", label: "you" },
   { key: "minimal", label: "minimal" },
 ];
+/** styles that use several artists' photos (the sheet fetches them before drawing) */
+export const MULTI_PHOTO_TEMPLATES: RecapTemplate[] = ["collage", "cutout", "tee"];
 
 export interface RecapImageInput {
   username: string;
@@ -33,10 +45,12 @@ export interface RecapImageInput {
   artists?: { name: string; n: number }[];
   artistCount?: number;
   /** the songs they liked this week, newest first, and how many in all */
-  songs?: { title: string; artist: string }[];
+  songs?: { title: string; artist: string; art?: string | null }[];
   songCount?: number;
   /** the song: their song of the week (labelled so), or a song from their week */
   song?: { title: string; artist: string; artUrl?: string | null; isPick: boolean } | null;
+  /** photos of the week's artists (in the order of `artists`), for collage / cutout / tee */
+  artistPhotos?: { name: string; url: string }[];
 }
 
 const PAD = 84;
@@ -603,6 +617,616 @@ async function drawMinimal(ctx: CanvasRenderingContext2D, r: RecapImageInput) {
   ctx.fillText(`@${r.username}`, PAD, 1814);
 }
 
+// ── shared bits for the print-inspired styles ──────────────────────────────
+const SLAB = '"Alfa Slab One", Georgia, serif';
+const COND = '"Oswald", "DM Sans", sans-serif';
+let printFonts: Promise<void> | null = null;
+/** the tee / cutout typefaces, loaded the first time they're needed */
+function loadPrintFonts() {
+  if (!printFonts) {
+    printFonts = (async () => {
+      if (!document.querySelector("link[data-plai-print-fonts]")) {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Oswald:wght@500;700&display=swap";
+        link.dataset.plaiPrintFonts = "1";
+        document.head.appendChild(link);
+        await new Promise((r) => {
+          link.onload = r;
+          link.onerror = r;
+          setTimeout(r, 3000);
+        });
+      }
+      await Promise.all([
+        document.fonts.load(`400 60px "Alfa Slab One"`),
+        document.fonts.load(`700 60px "Oswald"`),
+        document.fonts.load(`500 60px "Oswald"`),
+      ]).catch(() => {});
+    })();
+  }
+  return printFonts;
+}
+
+/** the same "random" every time for the same text, so a picture doesn't change between renders */
+function seeded(text: string) {
+  let h = 2166136261;
+  for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 16777619);
+  return () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return ((h ^= h >>> 16) >>> 0) / 4294967296;
+  };
+}
+
+/** film grain over the whole picture */
+function grain(ctx: CanvasRenderingContext2D, light: boolean, amount = 0.05, seed = "grain") {
+  const rnd = seeded(seed);
+  ctx.save();
+  for (let k = 0; k < 26000; k++) {
+    ctx.fillStyle = light ? `rgba(255,255,255,${rnd() * amount})` : `rgba(0,0,0,${rnd() * amount * 2})`;
+    ctx.fillRect(rnd() * W, rnd() * H, 1.6, 1.6);
+  }
+  ctx.restore();
+}
+
+function newLayer() {
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  return [c, c.getContext("2d")!] as const;
+}
+
+/** text along a circle: over the top (reads left to right) or under the bottom */
+function arcText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  r: number,
+  where: "top" | "bottom",
+  font: string,
+  color: string,
+  spacing = 0,
+) {
+  ctx.save();
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  const chars = [...text];
+  const widths = chars.map((ch) => ctx.measureText(ch).width + spacing);
+  const total = widths.reduce((a, b) => a + b, 0) - spacing;
+  if (where === "top") {
+    ctx.textBaseline = "alphabetic";
+    let a = -Math.PI / 2 - total / r / 2;
+    chars.forEach((ch, k) => {
+      const mid = a + (widths[k] - spacing) / 2 / r;
+      ctx.save();
+      ctx.translate(cx + r * Math.cos(mid), cy + r * Math.sin(mid));
+      ctx.rotate(mid + Math.PI / 2);
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+      a += widths[k] / r;
+    });
+  } else {
+    ctx.textBaseline = "top";
+    let a = Math.PI / 2 + total / r / 2;
+    chars.forEach((ch, k) => {
+      const mid = a - (widths[k] - spacing) / 2 / r;
+      ctx.save();
+      ctx.translate(cx + r * Math.cos(mid), cy + r * Math.sin(mid));
+      ctx.rotate(mid - Math.PI / 2);
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+      a -= widths[k] / r;
+    });
+  }
+  ctx.restore();
+}
+
+/** a photo as a halftone dot screen in one ink colour, inside a circle */
+function halftone(ctx: CanvasRenderingContext2D, img: HTMLImageElement, cx: number, cy: number, r: number, ink: string) {
+  const size = Math.round(r * 2);
+  const off = document.createElement("canvas");
+  off.width = size;
+  off.height = size;
+  const o = off.getContext("2d", { willReadFrequently: true })!;
+  cover(o, img, 0, 0, size, size, 0.25);
+  const data = o.getImageData(0, 0, size, size).data;
+  const step = 10;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = ink;
+  for (let y = step / 2; y < size; y += step) {
+    // every other row shifted half a step, like a printed screen
+    const shift = (Math.round(y / step) % 2) * (step / 2);
+    for (let x = step / 2 + shift; x < size; x += step) {
+      const k = (Math.floor(y) * size + Math.floor(x)) * 4;
+      let lum = (0.299 * data[k] + 0.587 * data[k + 1] + 0.114 * data[k + 2]) / 255;
+      lum = Math.min(1, Math.max(0, (lum - 0.12) * 1.35)); // a bit more contrast
+      const dot = (step / 2) * 1.08 * Math.sqrt(lum);
+      if (dot < 0.6) continue;
+      ctx.beginPath();
+      ctx.arc(cx - r + x, cy - r + y, dot, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** wear on a print layer: small specks and scuffs knocked out of the ink */
+function wear(layer: CanvasRenderingContext2D, seed: string) {
+  const rnd = seeded(seed);
+  layer.save();
+  layer.globalCompositeOperation = "destination-out";
+  for (let k = 0; k < 2600; k++) {
+    layer.fillStyle = `rgba(0,0,0,${0.25 + rnd() * 0.6})`;
+    const x = rnd() * W;
+    const y = rnd() * H;
+    const s = rnd() < 0.92 ? 1 + rnd() * 2.4 : 3 + rnd() * 7;
+    layer.beginPath();
+    layer.ellipse(x, y, s, s * (0.4 + rnd() * 0.8), rnd() * Math.PI, 0, Math.PI * 2);
+    layer.fill();
+  }
+  // a few long faint scuffs
+  for (let k = 0; k < 40; k++) {
+    layer.strokeStyle = `rgba(0,0,0,${0.15 + rnd() * 0.25})`;
+    layer.lineWidth = 1 + rnd() * 2;
+    const x = rnd() * W;
+    const y = rnd() * H;
+    layer.beginPath();
+    layer.moveTo(x, y);
+    layer.lineTo(x + 40 + rnd() * 160, y + (rnd() - 0.5) * 30);
+    layer.stroke();
+  }
+  layer.restore();
+}
+
+/** wrap names into centred lines joined by a separator; returns the lines */
+function wrapNames(ctx: CanvasRenderingContext2D, names: string[], maxW: number, sep: string, maxLines: number, total: number) {
+  const lines: string[] = [];
+  let line = "";
+  let used = 0;
+  for (const n of names) {
+    const next = line ? `${line}${sep}${n}` : n;
+    if (ctx.measureText(next).width <= maxW) {
+      line = next;
+      used++;
+      continue;
+    }
+    if (lines.length + 1 >= maxLines) break;
+    if (line) lines.push(line);
+    line = n;
+    used++;
+  }
+  if (line) lines.push(line);
+  if (total > used && lines.length) lines[lines.length - 1] += `${sep}+${total - used}`;
+  return lines;
+}
+
+const photoFor = (r: RecapImageInput, imgs: Map<string, HTMLImageElement>, name?: string | null) =>
+  (name && imgs.get(name)) || null;
+
+// ── collage ──────────────────────────────────────────────────────────────────
+const COLLAGE_LAYOUTS: [number, number, number][][] = [
+  [[540, 830, -3]],
+  [[370, 690, -6], [710, 1040, 5]],
+  [[320, 620, -7], [760, 700, 6], [540, 1090, -2]],
+  [[300, 590, -6], [780, 620, 5], [310, 1090, 4], [770, 1110, -4]],
+  // the centre print overlaps the photos, never the names under the corner prints
+  [[275, 540, -7], [805, 560, 6], [285, 1165, 5], [795, 1175, -5], [540, 1010, -1]],
+];
+const COLLAGE_SIZE = [600, 500, 450, 420, 380];
+
+async function drawCollage(ctx: CanvasRenderingContext2D, r: RecapImageInput, imgs: Map<string, HTMLImageElement>, fallback: Imgs) {
+  nightSky(ctx, 820);
+  grain(ctx, true, 0.05, `collage-${r.username}`);
+  topBar(ctx, r.range);
+
+  // the featured artist goes on top (drawn last), the rest in order
+  const featured = r.topArtist?.name;
+  const named = (r.artists || []).map((a) => a.name).filter((n) => imgs.has(n));
+  const order = [...named.filter((n) => n !== featured), ...named.filter((n) => n === featured)].slice(-5);
+  const prints: { name: string; img: HTMLImageElement }[] = order.map((n) => ({ name: n, img: imgs.get(n)! }));
+  if (!prints.length && fallback.photo && featured) prints.push({ name: featured, img: fallback.photo });
+  const n = Math.max(1, prints.length);
+  const layout = COLLAGE_LAYOUTS[n - 1];
+  const size = COLLAGE_SIZE[n - 1];
+  const rnd = seeded(`tape-${r.username}-${r.range}`);
+
+  prints.forEach((pr, k) => {
+    const [x, y, deg] = layout[k];
+    const frame = 22;
+    const capH = Math.round(size * 0.2);
+    const w = size;
+    const h = size + capH;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((deg * Math.PI) / 180);
+    // print + soft shadow
+    ctx.shadowColor = "rgba(0,0,0,0.55)";
+    ctx.shadowBlur = 50;
+    ctx.shadowOffsetY = 24;
+    ctx.fillStyle = "#F4EFE7";
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.shadowColor = "transparent";
+    // photo
+    const pw = w - frame * 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-w / 2 + frame, -h / 2 + frame, pw, pw);
+    ctx.clip();
+    cover(ctx, pr.img, -w / 2 + frame, -h / 2 + frame, pw, pw, 0.22);
+    // a slight warm fade, like a print
+    ctx.fillStyle = "rgba(255,200,170,0.06)";
+    ctx.fillRect(-w / 2 + frame, -h / 2 + frame, pw, pw);
+    ctx.restore();
+    // caption
+    ctx.fillStyle = "#141B2A";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const capSize = fitFont(ctx, pr.name.toUpperCase(), (s2) => `400 ${s2}px ${SLAB}`, Math.round(size * 0.075), pw - 20, 18);
+    ctx.font = `400 ${capSize}px ${SLAB}`;
+    ctx.fillText(pr.name.toUpperCase(), 0, h / 2 - capH / 2 - frame / 4);
+    // tape
+    ctx.rotate(((rnd() - 0.5) * 14 * Math.PI) / 180);
+    ctx.fillStyle = "rgba(255,45,120,0.78)";
+    const tw = size * 0.36;
+    ctx.fillRect(-tw / 2, -h / 2 - 22, tw, 46);
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    ctx.fillRect(-tw / 2, -h / 2 - 22, tw, 8);
+    ctx.restore();
+  });
+
+  // the caption block
+  let y = 1480;
+  label(ctx, `${r.artistCount || prints.length} artists · ${r.songCount || 0} songs`, PAD, y, C.pink);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = C.cream;
+  const s1 = fitFont(ctx, "MY WEEK IN", (s2) => `900 ${s2}px ${DISPLAY}`, 86, W - PAD * 2, 50);
+  ctx.fillText("MY WEEK IN", PAD - 4, y + 30 + s1);
+  y += 30 + s1;
+  ctx.fillStyle = C.pink;
+  ctx.font = `900 ${s1}px ${DISPLAY}`;
+  ctx.fillText("ARTISTS", PAD - 4, y + 12 + s1);
+  await footer(ctx, r);
+}
+
+// ── grid (a record's back sleeve) ───────────────────────────────────────────
+async function drawGrid(ctx: CanvasRenderingContext2D, r: RecapImageInput, covers: (HTMLImageElement | null)[]) {
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, W, H);
+  grain(ctx, true, 0.04, `grid-${r.username}`);
+  topBar(ctx, r.range);
+
+  const songs = r.songs || [];
+  const n = songs.length;
+  const cols = n >= 9 ? 3 : n >= 5 ? 3 : n >= 2 ? 2 : 1;
+  const rows = Math.min(Math.ceil(Math.min(n, 9) / cols), 3);
+  const shown = Math.min(n, cols * rows);
+  const gap = 14;
+  const gw = W - PAD * 2;
+  const tile = Math.floor((gw - gap * (cols - 1)) / cols);
+  let y = 230;
+  label(ctx, `${r.songCount || n} ${(r.songCount || n) === 1 ? "song" : "songs"} i liked`, PAD, y + 24, C.pink);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const hs = fitFont(ctx, "MY WEEK IN", (s2) => `900 ${s2}px ${DISPLAY}`, 86, W - PAD * 2, 50);
+  ctx.fillStyle = C.cream;
+  ctx.fillText("MY WEEK IN", PAD - 4, y + 56 + hs);
+  ctx.fillStyle = C.pink;
+  ctx.fillText("COVERS", PAD - 4, y + 56 + hs * 2 + 10);
+  y += 56 + hs * 2 + 10 + 44;
+  for (let k = 0; k < shown; k++) {
+    const x = PAD + (k % cols) * (tile + gap);
+    const ty = y + Math.floor(k / cols) * (tile + gap);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, ty, tile, tile, 10);
+    ctx.clip();
+    const img = covers[k];
+    if (img) ctx.drawImage(img, x, ty, tile, tile);
+    else {
+      ctx.fillStyle = C.card;
+      ctx.fillRect(x, ty, tile, tile);
+      ctx.fillStyle = C.muted;
+      ctx.font = `500 28px ${SANS}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(clip(ctx, shortTitle(songs[k].title), tile - 30), x + tile / 2, ty + tile / 2);
+    }
+    // track number in the corner, like a sleeve
+    ctx.fillStyle = "rgba(8,11,18,0.72)";
+    ctx.beginPath();
+    ctx.roundRect(x + 12, ty + 12, 58, 40, 20);
+    ctx.fill();
+    ctx.fillStyle = C.cream;
+    ctx.font = `500 22px ${SANS}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(k + 1).padStart(2, "0"), x + 41, ty + 33);
+    ctx.restore();
+  }
+  y += rows * tile + (rows - 1) * gap + 56;
+
+  // the track list
+  ctx.strokeStyle = "rgba(240,235,227,0.14)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(PAD, y);
+  ctx.lineTo(W - PAD, y);
+  ctx.stroke();
+  y += 18;
+  const rowH = 60;
+  const room = Math.floor((1700 - y) / rowH);
+  const list = songs.slice(0, Math.max(0, room));
+  list.forEach((t, k) => {
+    const ry = y + k * rowH + 38;
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+    ctx.fillStyle = C.pink;
+    ctx.font = `500 26px ${SANS}`;
+    ctx.fillText(String(k + 1).padStart(2, "0"), PAD, ry);
+    ctx.fillStyle = C.cream;
+    ctx.font = `500 32px ${SANS}`;
+    const title = clip(ctx, shortTitle(t.title), 520);
+    ctx.fillText(title, PAD + 60, ry);
+    ctx.textAlign = "right";
+    ctx.fillStyle = C.muted;
+    ctx.font = `400 28px ${SANS}`;
+    ctx.fillText(clip(ctx, t.artist.split(",")[0], W - PAD * 2 - 60 - ctx.measureText(title).width - 40), W - PAD, ry);
+  });
+  if ((r.songCount || n) > list.length && list.length) {
+    ctx.textAlign = "left";
+    ctx.fillStyle = C.muted;
+    ctx.font = `400 26px ${SANS}`;
+    ctx.fillText(`+${(r.songCount || n) - list.length} more`, PAD + 60, y + list.length * rowH + 38);
+  }
+  await footer(ctx, r);
+}
+
+// ── cutout ───────────────────────────────────────────────────────────────────
+const SCRAP_STYLES = [
+  { bg: "#F4EFE7", ink: "#141B2A", font: (s2: number) => `400 ${s2}px ${SLAB}`, upper: true },
+  { bg: C.pink, ink: "#FFFFFF", font: (s2: number) => `700 ${s2}px ${COND}`, upper: true },
+  { bg: "#FFFFFF", ink: C.pink, font: (s2: number) => `900 ${s2 * 0.82}px ${DISPLAY}`, upper: true },
+  { bg: "#141B2A", ink: "#F4EFE7", font: (s2: number) => `600 ${s2}px ${SANS}`, upper: false },
+  { bg: "#E9DFC9", ink: "#141B2A", font: (s2: number) => `500 ${s2}px ${COND}`, upper: true },
+];
+
+/** one ransom-note scrap; returns its width */
+function scrap(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, style: (typeof SCRAP_STYLES)[number], deg: number, measureOnly = false) {
+  const t = style.upper ? text.toUpperCase() : text;
+  ctx.font = style.font(size);
+  const w = Math.min(ctx.measureText(t).width, 700) + size * 0.7;
+  const h = size * 1.45;
+  if (measureOnly) return w;
+  ctx.save();
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
+  // slightly uneven, hand-cut edges
+  const rnd = seeded(text);
+  ctx.beginPath();
+  ctx.moveTo(-w / 2 + rnd() * 6, -h / 2 + rnd() * 5);
+  ctx.lineTo(w / 2 - rnd() * 6, -h / 2 + rnd() * 5);
+  ctx.lineTo(w / 2 - rnd() * 6, h / 2 - rnd() * 5);
+  ctx.lineTo(-w / 2 + rnd() * 6, h / 2 - rnd() * 5);
+  ctx.closePath();
+  ctx.fillStyle = style.bg;
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = style.ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = style.font(size);
+  ctx.fillText(clip(ctx, t, 700), 0, 2);
+  ctx.restore();
+  return w;
+}
+
+async function drawCutout(ctx: CanvasRenderingContext2D, r: RecapImageInput, imgs: Map<string, HTMLImageElement>, fallback: Imgs) {
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, W, H);
+  grain(ctx, true, 0.05, `cutout-${r.username}`);
+  topBar(ctx, r.range);
+
+  // the giant letters, cut out of the featured artist's photo
+  const img = photoFor(r, imgs, r.topArtist?.name) || fallback.photo || fallback.art;
+  const gw = W - PAD * 2 + 16;
+  ctx.textBaseline = "alphabetic";
+  const s1 = Math.min(fitFont(ctx, "MY", (s2) => `900 ${s2}px ${DISPLAY}`, 520, gw, 100), 470);
+  const s2 = fitFont(ctx, "WEEK", (s3) => `900 ${s3}px ${DISPLAY}`, 520, gw, 100);
+  const y1 = 250 + s1 * 0.76;
+  const y2 = y1 + 26 + s2 * 0.76;
+  const [layer, l] = newLayer();
+  l.textBaseline = "alphabetic";
+  l.textAlign = "left";
+  l.fillStyle = "#fff";
+  l.font = `900 ${s1}px ${DISPLAY}`;
+  l.fillText("MY", PAD - 10, y1);
+  l.font = `900 ${s2}px ${DISPLAY}`;
+  l.fillText("WEEK", PAD - 10, y2);
+  // pink offset behind the letters, so they read as cut out and lifted off the page
+  const [pinkLayer, pl] = newLayer();
+  pl.drawImage(layer, 0, 0);
+  pl.globalCompositeOperation = "source-in";
+  pl.fillStyle = C.pink;
+  pl.fillRect(0, 0, W, H);
+  ctx.drawImage(pinkLayer, 14, 14);
+  l.globalCompositeOperation = "source-in";
+  if (img) cover(l, img, 0, 200, W, y2 - 200 + 30, 0.25);
+  else {
+    const g = l.createLinearGradient(0, 200, W, y2);
+    g.addColorStop(0, C.cream);
+    g.addColorStop(1, "#C9C1B4");
+    l.fillStyle = g;
+    l.fillRect(0, 0, W, H);
+  }
+  ctx.drawImage(layer, 0, 0);
+
+  // who's in the letters
+  let y = y2 + 64;
+  if (r.topArtist) {
+    label(ctx, `${artistLabel(r.topArtist)} · ${r.topArtist.name}`, PAD, y, C.pink);
+    y += 40;
+  }
+
+  // the rest of the week as ransom-note scraps
+  const names = (r.artists || []).map((a) => a.name).filter((n) => n !== r.topArtist?.name);
+  const songs = (r.songs || []).map((t) => shortTitle(t.title));
+  const rnd = seeded(`scraps-${r.username}-${r.range}`);
+  const flow = (items: string[], size: number, startY: number, maxY: number) => {
+    let x = PAD;
+    let yy = startY;
+    const h = size * 1.45;
+    for (const it of items) {
+      const style = SCRAP_STYLES[Math.floor(rnd() * SCRAP_STYLES.length)];
+      const deg = (rnd() - 0.5) * 7;
+      const w = scrap(ctx, it, 0, 0, size, style, deg, true);
+      if (x + w > W - PAD) {
+        x = PAD;
+        yy += h + 22;
+      }
+      if (yy + h > maxY) break;
+      scrap(ctx, it, x, yy, size, style, deg);
+      x += w + 16;
+    }
+    return yy + h;
+  };
+  if (names.length) {
+    label(ctx, "also this week", PAD, y + 24, C.muted);
+    y = flow(names, 66, y + 50, 1460) + 56;
+  }
+  if (songs.length && y < 1580) {
+    label(ctx, `${r.songCount || songs.length} songs i liked`, PAD, y + 20, C.muted);
+    flow(songs, 46, y + 48, 1740);
+  }
+  await footer(ctx, r);
+}
+
+// ── vintage tee print ───────────────────────────────────────────────────────
+async function drawTee(ctx: CanvasRenderingContext2D, r: RecapImageInput, imgs: Map<string, HTMLImageElement>, fallback: Imgs) {
+  const INK = "#ECE1CB";
+  const RED = "#E8467E"; // the print's second ink: PLAI pink, a touch softer
+  // washed black cotton
+  ctx.fillStyle = "#151413";
+  ctx.fillRect(0, 0, W, H);
+  const wash = ctx.createRadialGradient(W / 2, 820, 80, W / 2, 900, 1100);
+  wash.addColorStop(0, "rgba(255,255,255,0.07)");
+  wash.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, W, H);
+  grain(ctx, true, 0.06, `tee-${r.username}`);
+
+  // everything printed goes on one layer, then gets worn
+  const [layer, l] = newLayer();
+  const cx = W / 2;
+  const cy = 735;
+  const R = 285;
+
+  // top arc
+  const title = "MY WEEK IN PLAI";
+  let titleSize = 112;
+  l.font = `400 ${titleSize}px ${SLAB}`;
+  while (titleSize > 70 && l.measureText(title).width + title.length * 6 > Math.PI * (R + 70) * 0.92) {
+    titleSize -= 4;
+    l.font = `400 ${titleSize}px ${SLAB}`;
+  }
+  arcText(l, title, cx, cy, R + 64, "top", `400 ${titleSize}px ${SLAB}`, INK, 6);
+
+  // the portrait: halftone in a double ring
+  const img = photoFor(r, imgs, r.topArtist?.name) || fallback.photo || fallback.art;
+  l.strokeStyle = INK;
+  l.lineWidth = 8;
+  l.beginPath();
+  l.arc(cx, cy, R, 0, Math.PI * 2);
+  l.stroke();
+  l.lineWidth = 3;
+  l.beginPath();
+  l.arc(cx, cy, R - 18, 0, Math.PI * 2);
+  l.stroke();
+  if (img) halftone(l, img, cx, cy, R - 28, INK);
+  // stars either side
+  l.fillStyle = RED;
+  l.font = `400 54px ${SANS}`;
+  l.textAlign = "center";
+  l.textBaseline = "middle";
+  l.fillText("✦", cx - R - 70, cy);
+  l.fillText("✦", cx + R + 70, cy);
+
+  // ribbon with the artist's name across the bottom of the ring
+  const name = (r.topArtist?.name || `@${r.username}`).toUpperCase();
+  let ns = 76;
+  l.font = `400 ${ns}px ${SLAB}`;
+  while (ns > 40 && l.measureText(name).width > 700) {
+    ns -= 4;
+    l.font = `400 ${ns}px ${SLAB}`;
+  }
+  const rw = Math.max(520, l.measureText(name).width + 140);
+  const ry = cy + R - 60;
+  const rh = ns + 54;
+  const notch = 34;
+  // tails
+  l.fillStyle = "#B2335F";
+  for (const side of [-1, 1]) {
+    const x0 = cx + side * (rw / 2 - 20);
+    const x1 = cx + side * (rw / 2 + 90);
+    l.beginPath();
+    l.moveTo(x0, ry + 26);
+    l.lineTo(x1, ry + 26);
+    l.lineTo(x1 - side * notch, ry + 26 + rh / 2);
+    l.lineTo(x1, ry + 26 + rh);
+    l.lineTo(x0, ry + 26 + rh);
+    l.closePath();
+    l.fill();
+  }
+  l.fillStyle = RED;
+  l.fillRect(cx - rw / 2, ry, rw, rh);
+  l.fillStyle = "#151413";
+  l.textAlign = "center";
+  l.textBaseline = "middle";
+  l.fillText(name, cx, ry + rh / 2 + 4);
+
+  // bottom arc: why they're on the shirt
+  const sub = r.topArtist ? artistLabel(r.topArtist).toUpperCase() : "THE WEEK";
+  arcText(l, sub, cx, cy, R + 120, "bottom", `500 34px ${COND}`, INK, 8);
+
+  // the lineup, like tour dates on the back of a shirt
+  let y = cy + R + 260;
+  l.fillStyle = INK;
+  l.textAlign = "center";
+  l.textBaseline = "alphabetic";
+  l.font = `500 30px ${COND}`;
+  l.letterSpacing = "10px";
+  l.fillText(`✦  ${r.range.toUpperCase()}  ✦`, cx + 5, y);
+  l.letterSpacing = "0px";
+  y += 36;
+  const names = (r.artists || []).map((a) => a.name.toUpperCase()).filter((n) => n !== name);
+  if (names.length) {
+    l.font = `700 66px ${COND}`;
+    const lines = wrapNames(l, names, W - PAD * 2, "  •  ", 4, Math.max(names.length, (r.artistCount || 0) - (r.topArtist ? 1 : 0)));
+    lines.forEach((ln, k) => {
+      l.fillStyle = k % 2 ? RED : INK;
+      l.fillText(ln, cx, y + 78 + k * 84);
+    });
+    y += 78 + lines.length * 84;
+  }
+  l.fillStyle = INK;
+  l.font = `500 32px ${COND}`;
+  l.letterSpacing = "8px";
+  l.fillText(`@${r.username.toUpperCase()}`, cx + 4, Math.max(y + 40, 1770));
+  l.letterSpacing = "0px";
+  drawLogo(l, cx, Math.max(y + 110, 1850), 40, { letters: INK, accent: RED, glow: false, align: "center" });
+
+  wear(l, `tee-wear-${r.username}-${r.range}`);
+  ctx.drawImage(layer, 0, 0);
+}
+
 export async function makeRecapImage(r: RecapImageInput, template: RecapTemplate = "artist"): Promise<Blob> {
   try {
     await Promise.all([
@@ -617,14 +1241,27 @@ export async function makeRecapImage(r: RecapImageInput, template: RecapTemplate
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("couldn't make the picture");
 
+  if (template === "cutout" || template === "tee" || template === "collage") await loadPrintFonts();
   const [photo, art, me] = await Promise.all([
     r.topArtist?.photoUrl ? loadImage(r.topArtist.photoUrl) : Promise.resolve(null),
     r.song?.artUrl ? loadImage(r.song.artUrl) : Promise.resolve(null),
     template === "you" && r.avatarUrl ? loadImage(r.avatarUrl) : Promise.resolve(null),
   ]);
   const imgs = { photo, art, me };
+  // the week's artist photos (collage / cutout / tee) and covers (grid)
+  const artistImgs = new Map<string, HTMLImageElement>();
+  if (MULTI_PHOTO_TEMPLATES.includes(template)) {
+    const loaded = await Promise.all((r.artistPhotos || []).slice(0, 6).map(async (a) => [a.name, await loadImage(a.url)] as const));
+    for (const [name, img] of loaded) if (img) artistImgs.set(name, img);
+  }
+  const covers =
+    template === "grid" ? await Promise.all((r.songs || []).slice(0, 9).map((t) => (t.art ? loadImage(t.art) : Promise.resolve(null)))) : [];
 
-  if (template === "song") await drawSong(ctx, r, imgs);
+  if (template === "collage") await drawCollage(ctx, r, artistImgs, imgs);
+  else if (template === "grid") await drawGrid(ctx, r, covers);
+  else if (template === "cutout") await drawCutout(ctx, r, artistImgs, imgs);
+  else if (template === "tee") await drawTee(ctx, r, artistImgs, imgs);
+  else if (template === "song") await drawSong(ctx, r, imgs);
   else if (template === "you") await drawYou(ctx, r, imgs);
   else if (template === "minimal") await drawMinimal(ctx, r);
   else await drawArtist(ctx, r, imgs);

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
-import { makeRecapImage, RECAP_TEMPLATES, type RecapImageInput, type RecapTemplate } from "@/lib/recapImage";
+import { makeRecapImage, MULTI_PHOTO_TEMPLATES, RECAP_TEMPLATES, type RecapImageInput, type RecapTemplate } from "@/lib/recapImage";
 import ImageViewer from "@/components/ImageViewer";
 
 /**
@@ -175,7 +175,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           topGenre: ex.top_genre || null,
           artists: ex.artists || [],
           artistCount: ex.artist_count || 0,
-          songs: (ex.songs || []).map((t) => ({ title: t.title, artist: t.artist })),
+          songs: (ex.songs || []).map((t) => ({ title: t.title, artist: t.artist, art: t.art })),
           songCount: ex.song_count || 0,
           song,
         });
@@ -189,30 +189,46 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, recap.id]);
 
-  // the featured artist's photo (once per artist)
+  // artist photos (once per artist): the featured one, plus the week's first six for the
+  // collage / cutout / tee styles
+  const multi = MULTI_PHOTO_TEMPLATES.includes(template);
+  const wanted = useMemo(
+    () => [...new Set([featured, ...(multi ? weekArtists.slice(0, 6).map((a) => a.name) : [])].filter(Boolean) as string[])],
+    [featured, multi, weekArtists],
+  );
+  const [asked, setAsked] = useState<Set<string>>(new Set());
   useEffect(() => {
-    if (!featured || featured in photos) return;
-    supabase.functions
-      .invoke("artist-details", { body: { artist: featured } })
-      .then(
-        (r) => (r.data as { photos?: { url: string }[] } | null)?.photos?.[0]?.url || null,
-        () => null,
-      )
-      .then((url) => setPhotos((p) => ({ ...p, [featured]: url })));
-  }, [featured, photos]);
+    const todo = wanted.filter((n) => !asked.has(n));
+    if (!todo.length) return;
+    setAsked((a) => new Set([...a, ...todo]));
+    for (const name of todo) {
+      supabase.functions
+        .invoke("artist-details", { body: { artist: name } })
+        .then(
+          (r) => (r.data as { photos?: { url: string }[] } | null)?.photos?.[0]?.url || null,
+          () => null,
+        )
+        .then((url) => setPhotos((p) => ({ ...p, [name]: url })));
+    }
+  }, [wanted, asked]);
+  const photosReady = wanted.every((n) => n in photos);
 
   const input = useMemo<RecapImageInput | null>(() => {
     if (!base) return null;
     if (!featured) return { ...base, topArtist: null };
     const n = weekArtists.find((a) => a.name === featured)?.n;
     const kind = topArtist?.name === featured ? "top" : featured === weekArtists[0]?.name ? "week" : "picked";
-    return { ...base, topArtist: { name: featured, photoUrl: photos[featured] ?? null, kind, count: n } };
+    const artistPhotos = weekArtists
+      .slice(0, 6)
+      .map((a) => ({ name: a.name, url: photos[a.name] || "" }))
+      .filter((a) => a.url);
+    return { ...base, artistPhotos, topArtist: { name: featured, photoUrl: photos[featured] ?? null, kind, count: n } };
   }, [base, featured, photos, weekArtists, topArtist]);
 
   // build the chosen style's picture (once per style + artist), after the artist's photo is in
   useEffect(() => {
     if (!input || pictures[pictureKey]) return;
-    if (featured && !(featured in photos)) return;
+    if (!photosReady) return;
     let cancelled = false;
     makeRecapImage(input, template)
       .then((blob) => {
@@ -223,7 +239,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
     return () => {
       cancelled = true;
     };
-  }, [input, template, pictures, pictureKey, featured, photos]);
+  }, [input, template, pictures, pictureKey, photosReady]);
   const chooseArtist = (name: string) => {
     setFeatured(name);
     try {
@@ -422,14 +438,15 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
               <span className="block h-full w-full animate-pulse" />
             )}
           </button>
-          <div className="mt-4 flex justify-center gap-1.5" role="radiogroup" aria-label="picture style">
+          <div className="-mx-5 mt-4 overflow-x-auto px-5 no-scrollbar">
+          <div className="mx-auto flex w-max gap-1.5" role="radiogroup" aria-label="picture style">
             {RECAP_TEMPLATES.map((t) => (
               <button
                 key={t.key}
                 role="radio"
                 aria-checked={template === t.key}
                 onClick={() => chooseTemplate(t.key)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
                   template === t.key ? "bg-foreground text-background" : "border border-border text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -437,7 +454,8 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
               </button>
             ))}
           </div>
-          {weekArtists.length > 1 && template !== "minimal" && (
+          </div>
+          {weekArtists.length > 1 && template !== "minimal" && template !== "grid" && (
             <div className="mt-4">
               <p className="mb-2 text-center text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
                 featured artist
