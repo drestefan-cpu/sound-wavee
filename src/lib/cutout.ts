@@ -136,3 +136,49 @@ export async function cutOutPerson(img: HTMLImageElement, key: string, size = 64
   cache.set(key, result);
   return result;
 }
+
+// ── eyes ─────────────────────────────────────────────────────────────────────
+const FACE_MODEL =
+  "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/latest/blaze_face_short_range.tflite";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let faceDetector: Promise<any | null> | null = null;
+function getFaceDetector() {
+  if (!faceDetector) {
+    faceDetector = (async () => {
+      const vision = await import(/* @vite-ignore */ `${BASE}/vision_bundle.mjs`);
+      const files = await vision.FilesetResolver.forVisionTasks(`${BASE}/wasm`);
+      return await vision.FaceDetector.createFromOptions(files, {
+        baseOptions: { modelAssetPath: FACE_MODEL, delegate: "CPU" },
+        runningMode: "IMAGE",
+        minDetectionConfidence: 0.5,
+      });
+    })().catch(() => null);
+  }
+  return faceDetector;
+}
+
+export type Eyes = { left: [number, number]; right: [number, number] }; // 0–1 of the image's width / height
+const eyeCache = new Map<string, Eyes | null>();
+
+/** where the main face's eyes are in `img` (as fractions of its size), or null if no face is found */
+export async function findEyes(img: HTMLImageElement, key: string): Promise<Eyes | null> {
+  if (eyeCache.has(key)) return eyeCache.get(key)!;
+  let eyes: Eyes | null = null;
+  try {
+    const det = await getFaceDetector();
+    if (det) {
+      const res = det.detect(img);
+      // the biggest face is the artist
+      const faces = [...(res?.detections || [])].sort(
+        (a, b) => (b.boundingBox?.width || 0) * (b.boundingBox?.height || 0) - (a.boundingBox?.width || 0) * (a.boundingBox?.height || 0),
+      );
+      const kp = faces[0]?.keypoints;
+      // keypoints: right eye, left eye, nose tip, mouth, right ear, left ear (normalised 0–1)
+      if (kp && kp.length >= 2) eyes = { right: [kp[0].x, kp[0].y], left: [kp[1].x, kp[1].y] };
+    }
+  } catch {
+    eyes = null;
+  }
+  eyeCache.set(key, eyes);
+  return eyes;
+}

@@ -1172,8 +1172,52 @@ async function cutoutBody(ctx: CanvasRenderingContext2D, r: RecapImageInput, img
     l.globalCompositeOperation = "source-atop";
     l.fillStyle = "rgba(255,45,120,0.28)";
     l.fillRect(0, by, W, bh);
-    const ih = bh;
-    const iw = (img.naturalWidth / img.naturalHeight) * ih;
+    // where the photo goes: by default the whole picture, centred. If we can see the eyes, try
+    // positions (and, if needed, a little zoom) until both eyes sit inside a letter, not in a gap.
+    const aspect = img.naturalWidth / img.naturalHeight;
+    let ih = bh;
+    let iw = aspect * ih;
+    let ix = W / 2 - iw / 2;
+    let iy = by;
+    const { findEyes } = await import("@/lib/cutout");
+    const eyes = await findEyes(img, `${r.topArtist?.name || "me"}|${img.src}`).catch(() => null);
+    if (eyes) {
+      const letters = l.getImageData(0, 0, W, H).data; // (still only the white letters at this point)
+      const inLetter = (x: number, y: number) => {
+        // the eye and a little around it must be on a letter
+        for (const [dx, dy] of [[0, 0], [-10, 0], [10, 0], [0, -8], [0, 8]]) {
+          const px = Math.round(x + dx);
+          const py = Math.round(y + dy);
+          if (px < 0 || py < 0 || px >= W || py >= H || letters[(py * W + px) * 4 + 3] < 200) return false;
+        }
+        return true;
+      };
+      let best: { score: number; ix: number; iy: number; ih: number } | null = null;
+      for (const zoom of [1, 1.2, 1.45, 1.75]) {
+        const h2 = bh * zoom;
+        const w2 = aspect * h2;
+        // keep the eyes about 40% down the letters when zoomed, never leaving a gap above or below
+        const eyeY = ((eyes.left[1] + eyes.right[1]) / 2) * h2;
+        const y2 = zoom === 1 ? by : Math.min(by, Math.max(by + bh - h2, by + bh * 0.4 - eyeY));
+        for (let x2 = W / 2 - w2 / 2 - 420; x2 <= W / 2 - w2 / 2 + 420; x2 += 6) {
+          const lx = x2 + eyes.left[0] * w2;
+          const rx = x2 + eyes.right[0] * w2;
+          const ly = y2 + eyes.left[1] * h2;
+          const ry = y2 + eyes.right[1] * h2;
+          if (!inLetter(lx, ly) || !inLetter(rx, ry)) continue;
+          // prefer: less zoom, then the face nearer the middle
+          const score = -zoom * 1000 - Math.abs((lx + rx) / 2 - W / 2);
+          if (!best || score > best.score) best = { score, ix: x2, iy: y2, ih: h2 };
+        }
+        if (best) break;
+      }
+      if (best) {
+        ih = best.ih;
+        iw = aspect * ih;
+        ix = best.ix;
+        iy = best.iy;
+      }
+    }
     const fit = document.createElement("canvas");
     fit.width = Math.round(iw);
     fit.height = Math.round(ih);
@@ -1189,7 +1233,7 @@ async function cutoutBody(ctx: CanvasRenderingContext2D, r: RecapImageInput, img
     fc.fillStyle = fade;
     fc.fillRect(0, 0, iw, ih);
     l.globalCompositeOperation = "source-atop"; // on top of the blurred copy, still only inside the letters
-    l.drawImage(fit, W / 2 - iw / 2, by);
+    l.drawImage(fit, ix, iy);
   } else {
     l.fillStyle = C.cream;
     l.fillRect(0, 0, W, H);
