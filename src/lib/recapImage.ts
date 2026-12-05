@@ -8,8 +8,8 @@ import { C, DISPLAY, H, SANS, W, avatar, clip, drawLogo, loadImage, stars } from
  *  minimal — no photos: a light, typographic page
  *  collage — the week's artists as instant prints taped down on a dark table
  *  grid    — a record's back sleeve: a grid of the week's covers over a numbered track list
- *  cutout  — giant "MY WEEK" letters cut out of the featured artist's photo; the other artists as
- *            ransom-note scraps
+ *  cutout  — "ARTIST OF THE WEEK" as a ransom note (one torn scrap per letter); the artist's name in
+ *            giant letters cut out of their photo; the rest of the week as ransom-note word scraps
  *  vintage — a 90s bootleg rap-tee print: the week's artists cut out and blended into a smoky,
  *            glowing panel that fades into mist; the featured name huge in chrome with a script
  *            accent across it; lens-glint sparkles; the lineup below
@@ -21,8 +21,8 @@ export const RECAP_TEMPLATES: { key: RecapTemplate; label: string }[] = [
   { key: "artist", label: "artist" },
   { key: "collage", label: "collage" },
   { key: "grid", label: "grid" },
-  { key: "cutout", label: "cutout" },
   { key: "vintage", label: "vintage" },
+  { key: "cutout", label: "cutout" },
   { key: "song", label: "song" },
   { key: "you", label: "you" },
   { key: "minimal", label: "minimal" },
@@ -961,45 +961,133 @@ async function drawGrid(ctx: CanvasRenderingContext2D, r: RecapImageInput, cover
 }
 
 // ── cutout ───────────────────────────────────────────────────────────────────
-const SCRAP_STYLES = [
-  { bg: "#F4EFE7", ink: "#141B2A", font: (s2: number) => `400 ${s2}px ${SLAB}`, upper: true },
-  { bg: C.pink, ink: "#FFFFFF", font: (s2: number) => `700 ${s2}px ${COND}`, upper: true },
-  { bg: "#FFFFFF", ink: C.pink, font: (s2: number) => `900 ${s2 * 0.82}px ${DISPLAY}`, upper: true },
-  { bg: "#141B2A", ink: "#F4EFE7", font: (s2: number) => `600 ${s2}px ${SANS}`, upper: false },
-  { bg: "#E9DFC9", ink: "#141B2A", font: (s2: number) => `500 ${s2}px ${COND}`, upper: true },
+type ScrapStyle = { bg: string; ink: string; font: (s: number) => string; upper: boolean };
+const SCRAP_STYLES: ScrapStyle[] = [
+  { bg: "#F4EFE7", ink: "#141B2A", font: (s2) => `400 ${s2}px ${SLAB}`, upper: true },
+  { bg: C.pink, ink: "#FFFFFF", font: (s2) => `700 ${s2}px ${COND}`, upper: true },
+  { bg: "#FFFFFF", ink: C.pink, font: (s2) => `900 ${s2 * 0.82}px ${DISPLAY}`, upper: true },
+  { bg: "#141B2A", ink: "#F4EFE7", font: (s2) => `600 ${s2}px ${SANS}`, upper: false },
+  { bg: "#D8C3A0", ink: "#141B2A", font: (s2) => `400 ${s2 * 1.05}px ${TALL}`, upper: true },
+  { bg: "#DCDAD3", ink: "#0B0B0C", font: (s2) => `400 ${s2}px ${SLAB}`, upper: false },
+  { bg: "#0B0B0C", ink: C.pink, font: (s2) => `400 ${s2 * 1.05}px ${TALL}`, upper: true },
 ];
 
-/** one ransom-note scrap; returns its width */
-function scrap(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, style: (typeof SCRAP_STYLES)[number], deg: number, measureOnly = false) {
-  const t = style.upper ? text.toUpperCase() : text;
-  ctx.font = style.font(size);
-  const w = Math.min(ctx.measureText(t).width, 700) + size * 0.7;
-  const h = size * 1.45;
-  if (measureOnly) return w;
-  ctx.save();
-  ctx.translate(x + w / 2, y + h / 2);
-  ctx.rotate((deg * Math.PI) / 180);
-  ctx.shadowColor = "rgba(0,0,0,0.45)";
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 6;
-  // slightly uneven, hand-cut edges
-  const rnd = seeded(text);
+/** a scrap's outline: scissor-cut edges, slightly uneven, never a perfect rectangle */
+function scrapPath(ctx: CanvasRenderingContext2D, w: number, h: number, rnd: () => number) {
+  const j = Math.max(2, Math.min(w, h) * 0.05);
+  const pts: [number, number][] = [];
+  const along = (x0: number, y0: number, x1: number, y1: number) => {
+    const n = Math.max(2, Math.round(Math.hypot(x1 - x0, y1 - y0) / 26));
+    for (let k = 0; k < n; k++) {
+      const t = k / n;
+      pts.push([x0 + (x1 - x0) * t + (rnd() - 0.5) * j, y0 + (y1 - y0) * t + (rnd() - 0.5) * j]);
+    }
+  };
+  along(-w / 2, -h / 2, w / 2, -h / 2);
+  along(w / 2, -h / 2, w / 2, h / 2);
+  along(w / 2, h / 2, -w / 2, h / 2);
+  along(-w / 2, h / 2, -w / 2, -h / 2);
   ctx.beginPath();
-  ctx.moveTo(-w / 2 + rnd() * 6, -h / 2 + rnd() * 5);
-  ctx.lineTo(w / 2 - rnd() * 6, -h / 2 + rnd() * 5);
-  ctx.lineTo(w / 2 - rnd() * 6, h / 2 - rnd() * 5);
-  ctx.lineTo(-w / 2 + rnd() * 6, h / 2 - rnd() * 5);
+  pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
   ctx.closePath();
-  ctx.fillStyle = style.bg;
+}
+
+/** one paper scrap with text, centred at (cx, cy); returns nothing (measure with scrapSize) */
+function drawScrap(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, w: number, h: number, size: number, st: ScrapStyle, deg: number, seed: string) {
+  const rnd = seeded(seed);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((deg * Math.PI) / 180);
+  ctx.shadowColor = "rgba(0,0,0,0.5)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 6;
+  scrapPath(ctx, w, h, rnd);
+  ctx.fillStyle = st.bg;
   ctx.fill();
   ctx.shadowColor = "transparent";
-  ctx.fillStyle = style.ink;
+  // a faint paper fibre texture
+  ctx.save();
+  ctx.clip();
+  for (let k = 0; k < (w * h) / 900; k++) {
+    ctx.fillStyle = `rgba(${rnd() < 0.5 ? "0,0,0" : "255,255,255"},${0.03 + rnd() * 0.05})`;
+    ctx.fillRect(-w / 2 + rnd() * w, -h / 2 + rnd() * h, 1 + rnd() * 3, 1);
+  }
+  ctx.restore();
+  ctx.fillStyle = st.ink;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = style.font(size);
-  ctx.fillText(clip(ctx, t, 700), 0, 2);
+  ctx.font = st.font(size);
+  ctx.fillText(st.upper ? text.toUpperCase() : text, 0, size * 0.04);
   ctx.restore();
-  return w;
+}
+
+function scrapSize(ctx: CanvasRenderingContext2D, text: string, size: number, st: ScrapStyle, padX = 0.34) {
+  ctx.font = st.font(size);
+  const t = st.upper ? text.toUpperCase() : text;
+  return { w: Math.min(ctx.measureText(t).width, 760) + size * padX * 2, h: size * 1.35 };
+}
+
+/** a ransom-note line: every letter on its own scrap, mixed papers and type; wraps on words */
+function ransom(ctx: CanvasRenderingContext2D, phrase: string, y: number, size: number, seed: string, maxW = W - PAD * 2) {
+  const rnd = seeded(seed);
+  type L = { ch: string; st: ScrapStyle; s: number; w: number; h: number; deg: number; dy: number };
+  const words = phrase.split(" ").map((word) =>
+    [...word].map((ch): L => {
+      const st = SCRAP_STYLES[Math.floor(rnd() * SCRAP_STYLES.length)];
+      const s2 = size * (0.86 + rnd() * 0.3);
+      const { w, h } = scrapSize(ctx, ch, s2, st, 0.2);
+      return { ch, st, s: s2, w: Math.max(w, s2 * 0.62), h, deg: (rnd() - 0.5) * 14, dy: (rnd() - 0.5) * size * 0.16 };
+    }),
+  );
+  const gap = 6;
+  const space = size * 0.42;
+  const wordW = (wd: L[]) => wd.reduce((a, l) => a + l.w, 0) + gap * (wd.length - 1);
+  const lines: L[][][] = [[]];
+  let lw = 0;
+  for (const wd of words) {
+    const ww = wordW(wd);
+    if (lw && lw + space + ww > maxW) {
+      lines.push([]);
+      lw = 0;
+    }
+    lines[lines.length - 1].push(wd);
+    lw += (lw ? space : 0) + ww;
+  }
+  const lineH = size * 1.5;
+  lines.forEach((line, li) => {
+    const total = line.reduce((a, wd) => a + wordW(wd), 0) + space * (line.length - 1);
+    let x = (W - total) / 2;
+    const cy = y + li * lineH + lineH / 2;
+    line.forEach((wd) => {
+      wd.forEach((l, k) => {
+        drawScrap(ctx, l.ch, x + l.w / 2, cy + l.dy, l.w, l.h, l.s, l.st, l.deg, `${seed}-${li}-${x}-${k}`);
+        x += l.w + gap;
+      });
+      x += space - gap;
+    });
+  });
+  return y + lines.length * lineH;
+}
+
+/** words as scraps flowing in rows from the left; returns the y below */
+function scrapWords(ctx: CanvasRenderingContext2D, items: string[], size: number, y: number, maxY: number, seed: string) {
+  const rnd = seeded(seed);
+  let x = PAD;
+  let yy = y;
+  const h = size * 1.35;
+  for (const it of items) {
+    const st = SCRAP_STYLES[Math.floor(rnd() * SCRAP_STYLES.length)];
+    const deg = (rnd() - 0.5) * 6;
+    const { w } = scrapSize(ctx, it, size, st);
+    if (x + w > W - PAD && x > PAD) {
+      x = PAD;
+      yy += h + 20;
+    }
+    if (yy + h > maxY) break;
+    drawScrap(ctx, it, x + w / 2, yy + h / 2, w, h, size, st, deg, `${seed}-${it}`);
+    x += w + 14;
+  }
+  return yy + h;
 }
 
 async function drawCutout(ctx: CanvasRenderingContext2D, r: RecapImageInput, imgs: Map<string, HTMLImageElement>, fallback: Imgs) {
@@ -1007,79 +1095,95 @@ async function drawCutout(ctx: CanvasRenderingContext2D, r: RecapImageInput, img
   ctx.fillRect(0, 0, W, H);
   grain(ctx, true, 0.05, `cutout-${r.username}`);
   topBar(ctx, r.range);
+  // lay out once off-screen to measure, then draw centred between the header and the footer
+  const [scratch, sc] = newLayer();
+  void scratch;
+  const end = await cutoutBody(sc, r, imgs, fallback, 0);
+  const dy = Math.max(0, Math.min(170, Math.round((1730 - end) / 2)));
+  await cutoutBody(ctx, r, imgs, fallback, dy);
+  await footer(ctx, r);
+}
 
-  // the giant letters, cut out of the featured artist's photo
+async function cutoutBody(ctx: CanvasRenderingContext2D, r: RecapImageInput, imgs: Map<string, HTMLImageElement>, fallback: Imgs, dy: number) {
+  const seed = `cutout-${r.username}-${r.range}`;
+
+  // the heading, as a ransom note
+  const heading = !r.topArtist ? "MY WEEK" : r.topArtist.kind === "top" ? "MY TOP ARTIST" : "ARTIST OF THE WEEK";
+  let y = ransom(ctx, heading, 228 + dy, 72, `${seed}-head`);
+
+  // the artist's name, in giant letters cut out of their photo
+  const name = (r.topArtist?.name || `@${r.username}`).toUpperCase();
   const img = photoFor(r, imgs, r.topArtist?.name) || fallback.photo || fallback.art;
-  const gw = W - PAD * 2 + 16;
-  ctx.textBaseline = "alphabetic";
-  const s1 = Math.min(fitFont(ctx, "MY", (s2) => `900 ${s2}px ${DISPLAY}`, 520, gw, 100), 470);
-  const s2 = fitFont(ctx, "WEEK", (s3) => `900 ${s3}px ${DISPLAY}`, 520, gw, 100);
-  const y1 = 250 + s1 * 0.76;
-  const y2 = y1 + 26 + s2 * 0.76;
+  const gw = W - PAD * 2 + 20;
+  // one line if it fits big enough, else split on a space
+  let lines = [name];
+  let size = fitFont(ctx, name, (s2) => `400 ${s2}px ${TALL}`, 400, gw, 90);
+  if (size < 210 && name.includes(" ")) {
+    const mid = name.lastIndexOf(" ", Math.ceil(name.length / 2) + 2) > 0 ? name.lastIndexOf(" ", Math.ceil(name.length / 2) + 2) : name.indexOf(" ");
+    lines = [name.slice(0, mid), name.slice(mid + 1)];
+    size = Math.min(...lines.map((ln) => fitFont(ctx, ln, (s2) => `400 ${s2}px ${TALL}`, 340, gw, 90)));
+  }
+  const cap = size * 0.86; // Anton's cap height
+  const top = y + 30;
   const [layer, l] = newLayer();
-  l.textBaseline = "alphabetic";
-  l.textAlign = "left";
   l.fillStyle = "#fff";
-  l.font = `900 ${s1}px ${DISPLAY}`;
-  l.fillText("MY", PAD - 10, y1);
-  l.font = `900 ${s2}px ${DISPLAY}`;
-  l.fillText("WEEK", PAD - 10, y2);
-  // pink offset behind the letters, so they read as cut out and lifted off the page
+  l.textAlign = "center";
+  l.textBaseline = "alphabetic";
+  l.font = `400 ${size}px ${TALL}`;
+  lines.forEach((ln, k) => l.fillText(ln, W / 2, top + cap + k * (cap + 22)));
+  const bottom = top + cap * lines.length + 22 * (lines.length - 1);
+  // pink, lifted off the page
   const [pinkLayer, pl] = newLayer();
   pl.drawImage(layer, 0, 0);
   pl.globalCompositeOperation = "source-in";
   pl.fillStyle = C.pink;
   pl.fillRect(0, 0, W, H);
-  ctx.drawImage(pinkLayer, 14, 14);
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.55)";
+  ctx.shadowBlur = 30;
+  ctx.shadowOffsetY = 18;
+  ctx.drawImage(pinkLayer, 12, 12);
+  ctx.restore();
   l.globalCompositeOperation = "source-in";
-  if (img) cover(l, img, 0, 200, W, y2 - 200 + 30, 0.25);
+  if (img) cover(l, img, 0, top - 20, W, bottom - top + 60, 0.22);
   else {
-    const g = l.createLinearGradient(0, 200, W, y2);
-    g.addColorStop(0, C.cream);
-    g.addColorStop(1, "#C9C1B4");
-    l.fillStyle = g;
+    l.fillStyle = C.cream;
     l.fillRect(0, 0, W, H);
   }
+  // cut edge: a thin light line around each letter
   ctx.drawImage(layer, 0, 0);
+  const [edgeLayer, el] = newLayer();
+  el.strokeStyle = "rgba(244,239,231,0.85)";
+  el.lineWidth = 3;
+  el.textAlign = "center";
+  el.textBaseline = "alphabetic";
+  el.font = `400 ${size}px ${TALL}`;
+  lines.forEach((ln, k) => el.strokeText(ln, W / 2, top + cap + k * (cap + 22)));
+  ctx.drawImage(edgeLayer, 0, 0);
 
-  // who's in the letters
-  let y = y2 + 64;
-  if (r.topArtist) {
-    label(ctx, `${artistLabel(r.topArtist)} · ${r.topArtist.name}`, PAD, y, C.pink);
+  // why, in one quiet line
+  y = bottom + 62;
+  if (r.topArtist?.count) {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = C.muted;
+    ctx.font = `400 30px ${SANS}`;
+    ctx.fillText(`${r.topArtist.count} ${r.topArtist.count === 1 ? "song" : "songs"} liked this week`, W / 2, y);
     y += 40;
   }
 
-  // the rest of the week as ransom-note scraps
+  // the rest of the week
   const names = (r.artists || []).map((a) => a.name).filter((n) => n !== r.topArtist?.name);
   const songs = (r.songs || []).map((t) => shortTitle(t.title));
-  const rnd = seeded(`scraps-${r.username}-${r.range}`);
-  const flow = (items: string[], size: number, startY: number, maxY: number) => {
-    let x = PAD;
-    let yy = startY;
-    const h = size * 1.45;
-    for (const it of items) {
-      const style = SCRAP_STYLES[Math.floor(rnd() * SCRAP_STYLES.length)];
-      const deg = (rnd() - 0.5) * 7;
-      const w = scrap(ctx, it, 0, 0, size, style, deg, true);
-      if (x + w > W - PAD) {
-        x = PAD;
-        yy += h + 22;
-      }
-      if (yy + h > maxY) break;
-      scrap(ctx, it, x, yy, size, style, deg);
-      x += w + 16;
-    }
-    return yy + h;
-  };
   if (names.length) {
-    label(ctx, "also this week", PAD, y + 24, C.muted);
-    y = flow(names, 66, y + 50, 1460) + 56;
+    label(ctx, "also this week", PAD, y + 34, C.pink);
+    y = scrapWords(ctx, names, 58, y + 60, 1560, `${seed}-names`) + 48;
   }
-  if (songs.length && y < 1580) {
-    label(ctx, `${r.songCount || songs.length} songs i liked`, PAD, y + 20, C.muted);
-    flow(songs, 46, y + 48, 1740);
+  if (songs.length && y < 1620) {
+    label(ctx, `${r.songCount || songs.length} songs i liked`, PAD, y + 24, C.pink);
+    y = scrapWords(ctx, songs, 42, y + 48, 1745, `${seed}-songs`);
   }
-  await footer(ctx, r);
+  return y;
 }
 
 // ── vintage (90s bootleg tee) ───────────────────────────────────────────────
@@ -1171,7 +1275,7 @@ function chromeName(ctx: CanvasRenderingContext2D, text: string, cx: number, bas
     size -= 6;
     ctx.font = `400 ${size}px ${TALL}`;
   }
-  const top = baseline - size * 0.74; // Anton's cap height
+  const top = baseline - size * 0.86; // Anton's cap height
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
@@ -1269,8 +1373,22 @@ async function drawVintage(ctx: CanvasRenderingContext2D, r: RecapImageInput, im
     [230, 1170, 470],
     [855, 1185, 470],
   ];
-  rest.forEach((c, k) => figure(ctx, c.img, c.cut, ...spots[k]));
-  if (main) figure(ctx, main.img, main.cut, W / 2, 1000, 840);
+  // the figures go on their own layer, toned together like one print
+  const [figs, fg] = newLayer();
+  rest.forEach((c, k) => figure(fg, c.img, c.cut, ...spots[k]));
+  if (main) figure(fg, main.img, main.cut, W / 2, 1000, 840);
+  const [shape, sh] = newLayer();
+  sh.drawImage(figs, 0, 0); // the figures' outline, to keep the toning on them only
+  fg.globalCompositeOperation = "source-atop";
+  fg.fillStyle = "rgba(255,45,120,0.10)"; // a warm pink cast over every photo
+  fg.fillRect(0, 0, W, H);
+  fg.globalCompositeOperation = "soft-light";
+  fg.fillStyle = "rgba(255,190,215,0.35)";
+  fg.fillRect(0, 0, W, H);
+  fg.globalCompositeOperation = "destination-in";
+  fg.drawImage(shape, 0, 0);
+  fg.globalCompositeOperation = "source-over";
+  ctx.drawImage(figs, 0, 0);
 
   // mist rising from the bottom of the panel, then back to the shirt
   const [fogL, f] = newLayer();
@@ -1330,6 +1448,12 @@ async function drawVintage(ctx: CanvasRenderingContext2D, r: RecapImageInput, im
   let y = P.y + P.h + 10;
   const names = (r.artists || []).map((a) => a.name.toUpperCase()).filter((n) => n !== featuredName.toUpperCase());
   if (names.length) {
+    l.fillStyle = C.pink;
+    l.font = `500 26px ${COND}`;
+    l.letterSpacing = "10px";
+    l.fillText("ALSO THIS WEEK", W / 2 + 5, y + 4);
+    l.letterSpacing = "0px";
+    y += 14;
     l.font = `400 58px ${TALL}`;
     l.letterSpacing = "2px";
     const lines = wrapNames(l, names, W - PAD * 2, "  ✦  ", 2, Math.max(names.length, (r.artistCount || 0) - 1));
@@ -1355,6 +1479,20 @@ async function drawVintage(ctx: CanvasRenderingContext2D, r: RecapImageInput, im
   glint(ctx, P.x + 70, P.y + P.h * 0.62, 46, "255,200,225");
   glint(ctx, P.x + P.w - 60, P.y + P.h * 0.36, 58);
   glint(ctx, P.x + P.w * 0.72, P.y + P.h - 210, 40, "255,200,225");
+
+  // light wear across the whole print, so photos and type age together
+  const rw = seeded(`vintage-wear-${r.username}-${r.range}`);
+  ctx.save();
+  for (let k = 0; k < 1000; k++) {
+    ctx.fillStyle = `rgba(11,11,12,${0.2 + rw() * 0.45})`;
+    const x = rw() * W;
+    const yy = 150 + rw() * (H - 300);
+    const sz = rw() < 0.94 ? 0.8 + rw() * 1.8 : 2.5 + rw() * 4;
+    ctx.beginPath();
+    ctx.ellipse(x, yy, sz, sz * (0.4 + rw() * 0.7), rw() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 export async function makeRecapImage(r: RecapImageInput, template: RecapTemplate = "artist"): Promise<Blob> {
