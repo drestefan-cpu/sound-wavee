@@ -2,7 +2,7 @@
 -- Everything runs inside one transaction that is ROLLED BACK at the end, so nothing is changed.
 -- Run with:  npm run test:db   (needs `supabase login` + `supabase link`)
 --
--- Uses three existing accounts: dre.stefan (admin), jantidal (a friend) and andreappletest
+-- Uses three existing accounts: dre.stefan (admin), janniechang (a friend) and andreappletest
 -- (stands in for a brand-new account).
 
 BEGIN;
@@ -10,14 +10,14 @@ BEGIN;
 CREATE TEMP TABLE results (check_name text, ok boolean, detail text) ON COMMIT DROP;
 CREATE TEMP TABLE ids ON COMMIT DROP AS SELECT
   (SELECT id FROM profiles WHERE username = 'dre.stefan') AS dre,
-  (SELECT id FROM profiles WHERE username = 'jantidal') AS jan,
+  (SELECT id FROM profiles WHERE username = 'janniechang') AS jan,
   (SELECT id FROM profiles WHERE username = 'andreappletest') AS newbie,
   (SELECT l.track_id FROM likes l WHERE l.user_id = (SELECT id FROM profiles WHERE username = 'dre.stefan')
     ORDER BY l.created_at DESC LIMIT 1) AS dre_track;
 GRANT ALL ON results, ids TO authenticated, anon;
 
 INSERT INTO results SELECT 'test accounts exist', dre IS NOT NULL AND jan IS NOT NULL AND newbie IS NOT NULL AND dre_track IS NOT NULL,
-  'needs dre.stefan, jantidal, andreappletest' FROM ids;
+  'needs dre.stefan, janniechang, andreappletest' FROM ids;
 
 -- ── setup (as the database owner) ──────────────────────────────────────────
 -- newbie: a brand-new account with no follows; dre and jan follow each other
@@ -62,7 +62,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- ── as jantidal (a friend, not an admin) ───────────────────────────────────
+-- ── as janniechang (a friend, not an admin) ───────────────────────────────────
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', json_build_object('sub', (SELECT jan FROM ids), 'role', 'authenticated')::text, true);
 
@@ -174,8 +174,10 @@ BEGIN
   st := spotify_status();
   INSERT INTO results VALUES ('Spotify spots status works', st ? 'full' AND (st->>'limit')::int = 5, st::text);
   act := track_activity((SELECT dre_track FROM ids));
-  INSERT INTO results VALUES ('song activity leaves out songs people hid', (act->>'loved')::int = 0 OR NOT EXISTS (
-    SELECT 1 FROM ids, likes l WHERE l.track_id = ids.dre_track AND l.user_id <> ids.dre), act::text);
+  -- dre hid this song, so only other people's (un-hidden) likes count
+  INSERT INTO results SELECT 'song activity leaves out songs people hid', (act->>'loved')::int = count(*), act::text || ' vs ' || count(*)
+    FROM ids, likes l WHERE l.track_id = ids.dre_track AND l.user_id <> ids.dre
+      AND NOT EXISTS (SELECT 1 FROM hidden_tracks h WHERE h.user_id = l.user_id AND h.track_id = l.track_id);
 END $$;
 RESET ROLE;
 
