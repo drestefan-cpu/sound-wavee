@@ -224,8 +224,29 @@ serve(async (req) => {
     const name: string = (Array.isArray(split) && split[0]) || track.artist
     const key = name.toLowerCase()
 
+    // Asked by name only (artist page, recap): use one of this artist's songs PLAI already has, so the
+    // match goes through the song. A name search alone can land on a different artist with the same
+    // name (there's more than one "BIJAN").
+    if (!track.apple_music_id && !track.isrc && !track.spotify_track_id) {
+      const like = name.replace(/[\\%_]/g, (c) => `\\${c}`)
+      const { data: rows } = await admin
+        .from("tracks")
+        .select("artist, spotify_track_id, spotify_link_id, apple_music_id, isrc")
+        .ilike("artist", `${like}%`)
+        .limit(25)
+      const main = (a: string) => a.split(/\s*(?:,|&| feat\.? | ft\.? | featuring | with | x )\s*/i)[0].trim().toLowerCase()
+      const mine = ((rows || []) as typeof track[]).filter((r) => r && main(r.artist) === key)
+      const best = mine.find((r) => r!.apple_music_id) || mine.find((r) => r!.isrc) || mine[0]
+      if (best) track = { ...best, artist: track.artist }
+    }
+    const bySong = !!(track.apple_music_id || track.isrc || (track.spotify_track_id && !isPlaceholder(track.spotify_track_id)) || track.spotify_link_id)
+
     const { data: cached } = await admin.from("artist_details").select("data, fetched_at").eq("artist_key", key).maybeSingle()
-    if (cached && Date.now() - new Date(cached.fetched_at).getTime() < CACHE_DAYS * 86_400_000) {
+    const cachedBySong = (cached?.data as { matched?: string } | undefined)?.matched === "song"
+    const fresh = cached && Date.now() - new Date(cached.fetched_at).getTime() < CACHE_DAYS * 86_400_000
+    // a name-only guess is replaced as soon as there's a song to match by; a song match is never
+    // replaced by a name-only guess
+    if (cached && ((fresh && (cachedBySong || !bySong)) || (cachedBySong && !bySong))) {
       return jsonResponse(cached.data)
     }
 
@@ -247,7 +268,8 @@ serve(async (req) => {
       if (url && !photos.some((p) => p.url === url)) photos.push({ url, source })
     }
 
-    const details: ArtistDetails = {
+    const details: ArtistDetails & { matched: "song" | "name" } = {
+      matched: bySong ? "song" : "name",
       name,
       genres: (apple?.genres || []).slice(0, 3),
       photos,
