@@ -168,7 +168,7 @@ const Notifications = () => {
             {notifications.map((n) => {
               const Icon = ICONS[n.type] || Bell;
               const actorName = n.type === "weekly_recap"
-                ? "your week on PLAI"
+                ? "your week in PLAI"
                 : n.type === "pick_reminder"
                   ? "pick your song of the week"
                   : n.type === "spotify_request"

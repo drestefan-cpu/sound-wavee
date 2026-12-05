@@ -148,8 +148,8 @@ const Profile = () => {
     const t = new URLSearchParams(window.location.search).get("tab");
     if (t === "foryou" || t === "sent") return "finds"; // "for you" / "sent" are views inside finds
     if ((["finds", "collection", "friends", "activity"] as string[]).includes(t || "")) return t as TabType;
-    // Your library (/profile) opens on your collection; other people's profiles on their finds.
-    return username ? "finds" : "collection";
+    // Profiles open on the collection (the music they listen to); finds come second.
+    return "collection";
   });
   // Inside finds (own library): songs you saved · songs sent to you · songs you sent
   const [findsView, setFindsView] = useState<"saved" | "received" | "sent">(() =>
@@ -991,8 +991,8 @@ const Profile = () => {
     { key: "activity" as TabType, label: "activity", icon: <Bell className="h-3 w-3" /> },
   ];
   const otherTabs = [
-    { key: "finds" as TabType, label: findsLabel, icon: <Heart className="h-3 w-3" /> },
     { key: "collection" as TabType, label: collectionLabel, icon: <Library className="h-3 w-3" /> },
+    { key: "finds" as TabType, label: findsLabel, icon: <Heart className="h-3 w-3" /> },
     { key: "friends" as TabType, label: "friends", icon: <Users className="h-3 w-3" /> },
   ];
   const tabList = isOwnProfile ? ownTabs : otherTabs;
@@ -1335,7 +1335,14 @@ const Profile = () => {
           </div>
         ) : tab === "finds" ? (
           <div>
-          {isOwnProfile && <FindsSwitch value={findsView} onChange={setFindsView} dot={unseenRecCount > 0} />}
+          {isOwnProfile ? (
+            <FindsSwitch value={findsView} onChange={setFindsView} dot={unseenRecCount > 0} />
+          ) : (
+            // what "finds" means, in one line
+            <p className="mb-3 text-center text-[11px] text-muted-foreground">
+              songs {profile.display_name || `@${profile.username}`} saved from friends on PLAI
+            </p>
+          )}
           {savedTracks.length > 0 ? (
             <div className="space-y-2">
               {savedTracks.map((s: any) => (

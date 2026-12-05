@@ -10,7 +10,7 @@ import { makeRecapImage, RECAP_TEMPLATES, type RecapImageInput, type RecapTempla
 import ImageViewer from "@/components/ImageViewer";
 
 /**
- * "your week on PLAI": the Friday recap.
+ * "your week in PLAI": the Friday recap.
  *  - WeeklyRecapCard: at the top of the friends feed for 3 days; tap to open, share icon, ×
  *  - RecapSheet: the full recap (also opened from its notification), with a share picture
  */
@@ -60,6 +60,31 @@ export async function loadLatestRecap(userId: string, onlyFresh = false): Promis
   return ((data as unknown as Recap[]) || [])[0] || null;
 }
 
+type RecapExtras = {
+  top_genre?: string;
+  new_artists?: number;
+  new_artist_names?: string[];
+  songs?: { title: string; artist: string; art: string | null }[];
+  song_count?: number;
+};
+
+/** small name pills, with "+N more" past `max` */
+const Pills = ({ names, total, max = 6 }: { names: string[]; total: number; max?: number }) => (
+  <span className="mt-1.5 flex flex-wrap gap-1.5">
+    {names.slice(0, max).map((n) => (
+      <span key={n} className="max-w-[12rem] truncate rounded-full border border-border bg-secondary/60 px-2.5 py-0.5 text-[12px] text-foreground">
+        {n}
+      </span>
+    ))}
+    {total > Math.min(max, names.length) && (
+      <span className="rounded-full border border-border px-2.5 py-0.5 text-[12px] text-muted-foreground">
+        +{total - Math.min(max, names.length)} more
+      </span>
+    )}
+  </span>
+);
+const shortTitle = (t: string) => t.replace(/\s*[([](feat\.?|ft\.?|with)\s[^)\]]*[)\]]/gi, "").trim() || t;
+
 // ── the full recap ───────────────────────────────────────────────────────────
 export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => void }) => {
   const { user } = useAuth();
@@ -79,7 +104,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
   const [pictureFailed, setPictureFailed] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  const [extras, setExtras] = useState<{ top_genre?: string; new_artists?: number }>({});
+  const [extras, setExtras] = useState<RecapExtras>({});
   const [artistPhoto, setArtistPhoto] = useState<string | null>(null);
   const d = recap.data;
   const stats = recapStats(d);
@@ -95,10 +120,14 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
     let cancelled = false;
     (async () => {
       try {
-        const [ex, artist, me] = await Promise.all([
-          (supabase as any).rpc("my_recap_extras", { p_end: recap.created_at }).then((r: any) => r.data || {}, () => ({})),
-          d.top_artist
-            ? supabase.functions.invoke("artist-details", { body: { artist: d.top_artist } }).then((r) => r.data, () => null)
+        const ex: RecapExtras = await (supabase as any)
+          .rpc("my_recap_extras", { p_end: recap.created_at })
+          .then((r: any) => r.data || {}, () => ({}));
+        // no artist had 2+ songs: feature the newest artist that's new to you instead
+        const featured = d.top_artist || ex.new_artist_names?.[0] || null;
+        const [artist, me] = await Promise.all([
+          featured
+            ? supabase.functions.invoke("artist-details", { body: { artist: featured } }).then((r) => r.data, () => null)
             : Promise.resolve(null),
           supabase.from("profiles").select("username, avatar_url, pick_track_id, pick_set_at").eq("id", user.id).maybeSingle(),
         ]);
@@ -134,9 +163,12 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           range: recapRange(recap),
           // (the picture is seen by other people: "saved from you" → "saved from me")
           stats: stats.map((st) => ({ ...st, label: st.label.replace(/\byou\b/, "me") })),
-          topArtist: d.top_artist ? { name: d.top_artist, photoUrl: photo } : null,
+          topArtist: featured ? { name: featured, photoUrl: photo, isNew: !d.top_artist } : null,
           topGenre: ex.top_genre || null,
           newArtists: ex.new_artists || null,
+          newArtistNames: ex.new_artist_names || [],
+          songs: (ex.songs || []).map((t) => ({ title: t.title, artist: t.artist })),
+          songCount: ex.song_count || 0,
           song,
         });
       } catch {
@@ -173,8 +205,8 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
 
   const share = async () => {
     if (!picture) return;
-    const text = `my week on PLAI 🎧 https://plai.delaneyprojects.xyz/profile/${picture.username}`;
-    const file = new File([picture.blob], "my-week-on-plai.png", { type: "image/png" });
+    const text = `my week in PLAI 🎧 https://plai.delaneyprojects.xyz/profile/${picture.username}`;
+    const file = new File([picture.blob], "my-week-in-plai.png", { type: "image/png" });
     try {
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], text });
@@ -211,6 +243,18 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
         <>
           {extras.new_artists} {extras.new_artists === 1 ? "artist" : "artists"}
           <span className="text-muted-foreground"> you liked for the first time</span>
+          {extras.new_artist_names?.length ? <Pills names={extras.new_artist_names} total={extras.new_artists} /> : null}
+        </>
+      ),
+    });
+  }
+  if (extras.songs?.length) {
+    rows.push({
+      label: "songs you liked",
+      value: (
+        <>
+          {extras.song_count || extras.songs.length} {(extras.song_count || extras.songs.length) === 1 ? "song" : "songs"}
+          <Pills names={extras.songs.map((t) => shortTitle(t.title))} total={extras.song_count || extras.songs.length} />
         </>
       ),
     });
@@ -259,7 +303,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
       onClick={close}
       role="dialog"
       aria-modal="true"
-      aria-label="your week on PLAI"
+      aria-label="your week in PLAI"
     >
       <div
         ref={panelRef}
@@ -280,7 +324,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
         </div>
 
         <div className="text-center">
-          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-primary">your week on PLAI</p>
+          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-primary">your week in PLAI</p>
           <p className="mt-1 text-xs text-muted-foreground">{recapRange(recap)}</p>
         </div>
 
@@ -333,7 +377,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
             className="mx-auto block aspect-[9/16] w-[58%] max-w-[230px] overflow-hidden rounded-2xl border border-border bg-secondary shadow-xl"
           >
             {picture ? (
-              <img src={picture.url} alt="your week on PLAI, as a picture" className="h-full w-full object-cover" />
+              <img src={picture.url} alt="your week in PLAI, as a picture" className="h-full w-full object-cover" />
             ) : pictureFailed ? (
               <span className="flex h-full items-center justify-center px-4 text-center text-[11px] text-muted-foreground">
                 couldn't make the picture
@@ -375,7 +419,7 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
           className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-background/95 p-6"
           onClick={() => setPreview(null)}
         >
-          <img src={preview} alt="your week on PLAI picture" className="max-h-[70dvh] w-auto rounded-2xl border border-border" />
+          <img src={preview} alt="your week in PLAI picture" className="max-h-[70dvh] w-auto rounded-2xl border border-border" />
           <p className="max-w-xs text-center text-xs leading-relaxed text-muted-foreground">
             Press and hold the picture to save or share it. The caption is copied, ready to paste.
           </p>
@@ -413,13 +457,13 @@ const WeeklyRecapCard = () => {
   return (
     <>
       <section
-        aria-label="your week on PLAI"
+        aria-label="your week in PLAI"
         className="mb-4 cursor-pointer rounded-2xl border border-primary/30 bg-card px-5 py-4 transition-colors hover:border-primary/60"
         onClick={() => setOpen(true)}
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-foreground">your week on PLAI</h2>
+            <h2 className="text-sm font-semibold text-foreground">your week in PLAI</h2>
             <p className="text-[11px] text-muted-foreground">{recapRange(recap)}</p>
           </div>
           <div className="flex items-center gap-3">
