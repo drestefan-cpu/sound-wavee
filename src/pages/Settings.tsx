@@ -5,6 +5,7 @@ import { useConnectionIssues, clearConnectionIssue } from "@/components/Connecti
 import { uploadAvatar } from "@/lib/avatarUpload";
 import { authorizeAppleMusic, AppleMusicAuthError } from "@/lib/appleMusic";
 import SpotifyPlaylistSync from "@/components/SpotifyPlaylistSync";
+import SaveToAppSetting from "@/components/SaveToAppSetting";
 import PageTip, { resetTips } from "@/components/PageTip";
 import { SETTINGS_TIPS } from "@/lib/tips";
 import { useEffect, useState } from "react";
@@ -87,7 +88,7 @@ const SettingsPage = () => {
       if (reqEmail && user && !user.is_anonymous) (supabase as any).rpc("link_spotify_request", { p_email: reqEmail }).then(() => {}, () => {});
     } catch {}
     const hash = window.location.hash.slice(1);
-    if (hash === "connected-platforms" || hash === "deezer") {
+    if (hash === "connected-platforms" || hash === "deezer" || hash === "save-to-app") {
       setTimeout(() => document.getElementById(hash)?.scrollIntoView({ behavior: "smooth", block: "center" }), 400);
     }
   }, []);
@@ -770,6 +771,8 @@ const SettingsPage = () => {
             connected platforms
           </h3>
           <div className="space-y-4">
+
+            <SaveToAppSetting />
 
             {/* Spotify — connected account, or a public playlist for people Spotify won't let connect */}
             <div>

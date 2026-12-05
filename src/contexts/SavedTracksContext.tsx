@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { followArtistForTrack } from "@/lib/followedArtists";
+import { afterSave } from "@/lib/saveToApp";
 
 interface SavedTracksContextType {
   savedTrackIds: Set<string>;
@@ -52,30 +53,8 @@ export function SavedTracksProvider({ children }: { children: ReactNode }) {
           await followArtistForTrack(user.id, trackId, "saved_track");
         } catch {}
 
-        // Fire-and-forget: add to PLAI playlist in Spotify (non-blocking)
-        supabase.functions.invoke("add-to-plai-playlist", {
-          body: { user_id: user.id, track_id: trackId },
-        }).then(({ data, error }) => {
-          if (error || (data as any)?.error === "scope_missing") {
-            toast("reconnect Spotify in settings to sync saves to your playlist", { duration: 5000 });
-          }
-        }).catch(() => {});
-
-        // Fire-and-forget: add to Apple Music library (non-blocking, only runs if authorized)
-        supabase
-          .from("tracks")
-          .select("title, artist")
-          .eq("id", trackId)
-          .maybeSingle()
-          .then(({ data: track }) => {
-            if (track?.title && track?.artist) {
-              import("@/lib/appleMusicLibrary")
-                .then(({ addToAppleMusicLibrary }) =>
-                  addToAppleMusicLibrary(track.title, track.artist)
-                )
-                .catch(() => {});
-            }
-          });
+        // Also save it in their own music app (asks once; see lib/saveToApp)
+        afterSave(user.id, trackId).catch(() => {});
       }
     }
   }, [user, savedTrackIds]);

@@ -35,6 +35,9 @@ verify_jwt = false
 [functions.deezer-playlist]
 verify_jwt = false
 
+[functions.save-to-app]
+verify_jwt = false
+
 [functions.fill-genres]
 verify_jwt = false
 

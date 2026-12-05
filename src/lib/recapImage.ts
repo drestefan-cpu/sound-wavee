@@ -238,7 +238,7 @@ function artistNote(ctx: CanvasRenderingContext2D, a: NonNullable<RecapImageInpu
 }
 
 const artistLabel = (a: RecapImageInput["topArtist"]) =>
-  !a ? "my week in PLAI" : a.kind === "top" ? "my top artist this week" : "artist of my week";
+  !a ? "my week in PLAI" : a.kind === "top" ? "my top artist this week" : "artist of the week";
 const songLabel = (r: RecapImageInput) => (r.song?.isPick ? "my song of the week" : "my latest like");
 
 function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
@@ -340,26 +340,15 @@ function topBar(ctx: CanvasRenderingContext2D, range: string) {
   ctx.fillText(range, W - PAD, 142);
 }
 
-/** footer: you (photo + @username) on the left, PLAI's address on the right; "address" = address only, centred */
+/** footer: your photo + @username ("address" mode: nothing, the style already shows your name) */
 async function footer(ctx: CanvasRenderingContext2D, r: RecapImageInput, mode: "full" | "address" = "full") {
-  if (mode === "address") {
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = C.muted;
-    ctx.font = `400 26px ${SANS}`;
-    ctx.fillText("plai.delaneyprojects.xyz", W / 2, 1814);
-    return;
-  }
+  if (mode === "address") return;
   await avatar(ctx, { username: r.username, avatarUrl: r.avatarUrl }, PAD + 34, 1812, 34);
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = C.cream;
   ctx.font = `500 32px ${SANS}`;
   ctx.fillText(`@${r.username}`, PAD + 84, 1814);
-  ctx.textAlign = "right";
-  ctx.fillStyle = C.muted;
-  ctx.font = `400 26px ${SANS}`;
-  ctx.fillText("plai.delaneyprojects.xyz", W - PAD, 1814);
 }
 
 function nightSky(ctx: CanvasRenderingContext2D, glowY: number) {
@@ -612,10 +601,6 @@ async function drawMinimal(ctx: CanvasRenderingContext2D, r: RecapImageInput) {
   ctx.fillStyle = L.text;
   ctx.font = `500 32px ${SANS}`;
   ctx.fillText(`@${r.username}`, PAD, 1814);
-  ctx.textAlign = "right";
-  ctx.fillStyle = L.muted;
-  ctx.font = `400 26px ${SANS}`;
-  ctx.fillText("plai.delaneyprojects.xyz", W - PAD, 1814);
 }
 
 export async function makeRecapImage(r: RecapImageInput, template: RecapTemplate = "artist"): Promise<Blob> {
