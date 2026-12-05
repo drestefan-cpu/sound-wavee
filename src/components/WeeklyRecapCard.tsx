@@ -100,7 +100,8 @@ export const RecapSheet = ({ recap, onClose }: { recap: Recap; onClose: () => vo
   const [photos, setPhotos] = useState<Record<string, string | null>>({});
   const [template, setTemplate] = useState<RecapTemplate>(() => {
     try {
-      return (localStorage.getItem("plai-recap-style") as RecapTemplate) || "artist";
+      const saved = localStorage.getItem("plai-recap-style");
+      return RECAP_TEMPLATES.some((t) => t.key === saved) ? (saved as RecapTemplate) : "artist";
     } catch {
       return "artist";
     }
